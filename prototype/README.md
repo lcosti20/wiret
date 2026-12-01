@@ -1,7 +1,7 @@
 # Wiret prototype
 
 A Python prototype of the Wiret graph editor, compiler and runtime, built against
-[`docs/reference.md`](../docs/reference.md) (Draft 0.12). It implements **Tier 0** and **Tier 1**
+[`docs/reference.md`](../docs/reference.md) (Draft 0.15). It implements **Tier 0** and **Tier 1**
 of the spec (section 1.6). It uses only the Python standard library; the editor uses Tkinter, and the Git
 commands need `git`.
 
@@ -216,7 +216,9 @@ available to every module as `Macro std.flow.ForRange` and so on.
 | Add or remove a `Sequence`'s or `Switch`'s outputs, or a `MakeArray`'s items | *⊕ Add case*, *⊕ Add then* or *Add item ⊕* at the bottom of the node; the ⊖ beside an output (or right-click it → Remove pin) |
 | Set a `Switch` case's value | Its `case[K]` input, on the output's row: type it, pick an enum member, or wire a value in |
 | Flatten a bottom exec output | The small ▲ left of a `Branch`'s `else`, a `Try`'s `then`, a `Switch`'s `default` or a loop's `done` (the bottom exec output, when it gives no values of its own). The output moves up beside `in`, above a line, and the text drops its `-> { }`: `}.else` and what it runs carries on in the node's own block. Click the ▼ to gather those statements back into `.else -> { ... }` |
-| Boxes | Right-click empty canvas → Add box. Drag a box by its title bar; the nodes inside it move with it, and go back if the drag is cancelled |
+| Boxes and text notes | Right-click empty canvas → Add box, or Add text note (`pres ... Box()`, `pres ... Note(...)`). Drag a box by its title bar; the nodes inside it move with it, and go back if the drag is cancelled. A text note moves alone; right-click it to edit its text |
+| Alias a captured pin | Right-click an output pin that a block reads through `it` → Alias…. The alias is written `.index as row` and drawn beside the pin, outside the node; an empty name takes it away |
+| Fold metadata blocks | The Source pane shows each `~{...}` as a `~` chip; click it to open or close that line's blocks, or switch folding off in **View → Fold metadata blocks**. The line you are typing on stays open (desktop editor only) |
 | Pan / zoom | Drag empty canvas / mouse wheel (Shift+wheel pans) |
 | Undo / redo graph edits | Cmd+Z / Cmd+Shift+Z on the canvas (the text pane has its own undo) |
 | New function / macro, signature, locals, state | **Graph** menu |
@@ -225,7 +227,7 @@ The editor also follows the graph-editor contract in section 7.5:
 
 - Ids are kept exactly as they are; new nodes get a readable slug plus a random suffix such as
   `branch_k3m9`.
-- Nodes with no `pos` in their attribute block are laid out automatically, and get one the
+- Nodes with no metadata block (`~{(x, y)}`) are laid out automatically, and get one the
   first time the graph is saved.
 - Unknown attributes and layout properties are kept.
 - Notes are kept even when the node or box they explain is deleted: they move to the graph as `@note("...", detached: "id")` and show as detached (`W0604`).
@@ -258,8 +260,8 @@ The editor also follows the graph-editor contract in section 7.5:
 
 | Area | Status |
 | --- | --- |
-| Text syntax (2.1–2.4) | Full lexer and parser for `use`, `extern`, `const`, `var`, `enum`, `struct`, `class` (with methods, dispatchers, a base class and `impl`), `interface`, `func`, `event`, `macro`, `local`, `state`, `exec` statements in the order a function runs, output blocks (`.then -> { ... }`) with bound names (`.each(index, break)`) and a flattened last output (`}.else`), named nodes (`node name = ...`), `exec name` and `goto`, disabled statements (`!exec`, `!{ }`, `!Kind()`), nodes with their inputs in parentheses, one per line or separated by commas, nodes written inline in the one input they feed (naming the output they feed in only when they have several), parameters read by bare name, attribute blocks (`{pos=(x, y), label="..."}`), `box {...}` statements, `@` decorators above what they describe (or before a parameter or field on its line), `#<...>` generics and named generics (`#count<3>`, `#cases<2>`), output values (`.case[0] Mode::Idle -> {`), names bound between bars (`.each|index| -> {`), `self` and static methods, parameter defaults, `-> ()`, functions written `= value`, `Format "..."` templates and `//` comments attached to what they stand above. The `flow` and `layout` blocks, `#[...]` metadata and `::<` generics of Draft 0.13 are rejected with a hint, and an unknown undotted decorator is `E0104`. See *Structs and enums*, *Classes*, *Interfaces* and *Delegates and dispatchers* below. |
-| Canonical form and hashes (2.5) | Sorted items (struct fields and enum members keep the order written); in a body: locals, boxes, named nodes in the order they were named, the exec walk from `Entry` (a node entered from several places named and written at its least nested entry, the others `goto`), then disabled statements. Anonymous nodes get their execution position as id (`1.body.0`, `1.fault.0.message`), and the printer names a node that must be named after its symbol (`concat`, `concat_2`). Decorators above their statement (`doc`, `category`, `keywords`, notes as written, other metadata, then semantic ones); registry pin order; default-valued bindings and the implicit `self` omitted. Semantic hash (ignores attribute blocks, boxes, metadata decorators, `//` comments and `Reroute`) and layout hash. The §2.6 example round-trips byte for byte (see tests). |
+| Text syntax (2.1–2.4) | Full lexer and parser for `use`, `extern`, `const`, `var`, `enum`, `struct`, `class` (with methods, dispatchers, a base class and `impl`), `interface`, `func`, `event`, `macro`, `local`, `state`, `exec` statements in the order a function runs, output blocks (`.then -> { ... }`) that capture pins (`.each|.index, .break| -> {`, `.index as row`) and a flattened last output (`}.else`), the block of a node's one exec output (`Call F(...)|.r| -> {`), `it` (`it.index`, `it.amount`, `goto it.break`), named nodes (`node name = ...`), `exec name` and `goto`, disabled statements (`!exec`, `!{ }`, `!Kind()`), nodes with their inputs in parentheses, separated by commas (a trailing comma allowed), nodes written inline in the one input they feed (naming the output they feed in only when they have several), parameters read through `it` and also locals (`GetLocal x()`, a `Return` that leaves a result unbound returns its local), metadata blocks before the node (`~{(x, y), label="..."} Kind(...)`), presentation nodes (`pres ~{...} Box()`, `pres ~{...} Note(...)`), `@attach(Note(...))`, `@` decorators above what they describe (or before a parameter or field on its line), `#<...>` generics and named generics (`#count<3>`, `#cases<2>`), output values (`.case[0] Mode::Idle -> {`), `self` and static methods, parameter defaults, `-> ()`, functions written `= value`, `Format "..."` templates and `//` comments attached to what they stand above. The `flow` and `layout` blocks, `#[...]` metadata and `::<` generics of Draft 0.13, and the `{pos=...}` attribute blocks, `box {...}`, bare captures (`|index|`), bare parameter names and newline-separated inputs of Draft 0.14 are rejected with a hint, and an unknown undotted decorator is `E0104`. See *Structs and enums*, *Classes*, *Interfaces* and *Delegates and dispatchers* below. |
+| Canonical form and hashes (2.5) | Sorted items (struct fields and enum members keep the order written); in a body: locals, presentation nodes, named nodes in the order they were named, the exec walk from `Entry` (a node entered from several places named and written at its least nested entry, the others `goto`), then disabled statements. Anonymous nodes get their execution position as id (`1.body.0`, `1.fault.0.message`), and the printer names a node that must be named after its symbol (`concat`, `concat_2`). Decorators above their statement (`doc`, `category`, `keywords`, notes as written, other metadata, then semantic ones); registry pin order; default-valued bindings and the implicit `self` omitted. Semantic hash (ignores metadata blocks, presentation nodes, metadata decorators, `//` comments and `Reroute`) and layout hash. The §2.6 example round-trips byte for byte (see tests). |
 | Node kinds (3.3) | `Entry`, `Return`, `Branch`, `Sequence`, `Switch`, `Select`, `Macro`, `Exit`, `Reroute`, `Get/SetLocal`, `Get/SetVar` (and `const`s), `Get/SetState`, `Call`, `Convert`, all arithmetic, comparison, logic and bit kinds, `Scale`, and the array kinds `MakeArray`, `ArrayGet`, `ArrayLength`, `ArraySet`, `ArrayAdd`, `ArrayInsert`, `ArrayRemove`, `ArrayClear`, the struct kinds, the map and set kinds (see *Maps and sets* below), `Try` and `Throw` (see *Faults* below), the latent kinds `Delay`, `Yield` and `Await` (see *Fibers* below), the class kinds `New`, `GetField`/`SetField` on objects, `Cast` and `IsValid` (see *Classes* below), and `CreateDelegate`, `Invoke`, `Bind`, `Unbind` and `Broadcast` (see *Delegates and dispatchers* below). Types: `bool`, all integer widths, `f32`, `f64`, `string`, `array#<T>`, `map#<K, V>`, `set#<T>`, structs, enums, classes, interfaces, `delegate#<(A) -> (R)>` and `std.Signal`. |
 | Execution model (4.2–4.3) | Continuation stack, `Sequence` push/pop, macro inlining with path-style ids (`loop/test`, `loop!in`), `Exit` as a jump, joins, evaluation points with per-point sharing, impure output slots, `@pure` and `@reads` calls as pure nodes, per-expansion `state`. The §4.2 `SumTo(2)` trace is reproduced exactly (see tests). |
 | Diagnostics (4.7) | E0101, E0102, E0103, E0110, E0111, E0120, E0121, E0150, E0151, E0152, E0160, E0201 (latency), E0301, E0302, E0304, E0310, E0320, E0401, E0412, E0501, E0502, E0503, W0201, W0203, W0301, W0302, W0603, W0604. |
@@ -387,11 +389,11 @@ var spawn: transform = ((0, 2, 0), (0, 0, 0, 1), (1, 1, 1))
 
 @pure
 func Step(p: vec3, v: vec3, dt: f32) -> (r: vec3) = Add#<vec3>(
-  .a <- p
+  .a <- it.p,
   .b <- Scale#<vec3>(
-    .v <- v
-    .s <- dt
-  )
+    .v <- it.v,
+    .s <- it.dt,
+  ),
 )
 ```
 
@@ -470,11 +472,11 @@ the data outputs `message: string` and `code: i32`; `Throw` takes `message` and 
 exec Try().body -> {
   exec Return(
     .q <- Div#<i32>(
-      .a <- a
-      .b <- b
-    )
+      .a <- it.a,
+      .b <- it.b,
+    ),
   )
-}.fault|message, code| -> {
+}.fault|.message, .code| -> {
   ...                // the fault block reads message and code
 }
 ```
@@ -653,14 +655,14 @@ class Player {
 }
 
 exec Bind Player.OnHit(
-  .obj <- player
-  .handler <- CreateDelegate Counter.Add(     // a method: its object is the target
-    .target <- counter
-  )
+  .obj <- player,
+  .handler <- CreateDelegate Counter.Add(     // a method: its object is the target,
+    .target <- counter,
+  ),
 )
 exec Broadcast Player.OnHit(
-  .obj <- self
-  .amount <- 5
+  .obj <- it.self,
+  .amount <- 5,
 )
 ```
 
