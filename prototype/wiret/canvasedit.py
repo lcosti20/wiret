@@ -257,7 +257,7 @@ def rename_node(g: Graph, nid: str, new: str) -> Optional[str]:
     from .parser import RESERVED
     if not new or new == nid:
         return None
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new) or new in RESERVED or new == "self":
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new) or new in RESERVED or new in ("self", "it"):
         raise Refused("Not a valid name.")
     if g.node(new) or g.box(new):
         raise Refused(f"'{new}' is already used in this graph (E0102).")

@@ -309,7 +309,7 @@ def items(g: Graph, idx: ModuleIndex) -> list:
                       if t in idx.enums or t in ("vec2", "vec3") else "whole number")
                 out.append(_item("Convert", f"Convert#<{f}, {t}> (to {to})", "Math", targs=[f, t]))
     out.append(_item("Format", 'Format "{value}" (text from a template)', "Text", "{value}"))
-    for l in sorted(g.locals, key=lambda l: l.name):
+    for l in sorted(g.all_locals(), key=lambda l: l.name):
         out.append(_item("GetLocal", f"Get {l.name}", "Variables", l.name))
         out.append(_item("SetLocal", f"Set {l.name}", "Variables", l.name))
     for st in sorted(g.states, key=lambda s: s.name):
@@ -371,7 +371,7 @@ def items(g: Graph, idx: ModuleIndex) -> list:
         out.append(_item("MakeArray", f"MakeArray#<{t}>", "Arrays", targs=[t]))
         out.append(_item("ArrayGet", f"ArrayGet#<{t}>", "Arrays", targs=[t]))
         out.append(_item("ArrayLength", f"ArrayLength#<{t}>", "Arrays", targs=[t]))
-    places = [(l.name, l.type) for l in g.locals] + [(v.name, v.type) for v in idx.vars.values()]
+    places = [(l.name, l.type) for l in g.all_locals()] + [(v.name, v.type) for v in idx.vars.values()]
     places += [(f"{c}.{f.name}", f.type) for c in sorted(idx.classes)       # object fields
                for owner, f in idx.class_fields(c) if owner == c]
     for name, ty in sorted(places):

@@ -420,6 +420,10 @@ def check_macro_recursion(module, idx, D):
 
 
 def check_graph(g: Graph, idx: ModuleIndex, D):
+    # results a Return may leave unbound: their locals hold the value (section 2.3)
+    result_locals = {r.name for r in g.result_list if r.type != "exec"} & {
+        n.symbol for n in g.nodes if n.kind in ("GetLocal", "SetLocal")
+        or n.kind in PLACE_MUTATORS} if g.kind != "macro" else set()
     G = g.name
     info = GraphInfo(g, idx)
     nodes, sigs = info.nodes, info.sigs
@@ -508,7 +512,8 @@ def check_graph(g: Graph, idx: ModuleIndex, D):
                       dst=pin.type, literal=True)
         if not sig.error and n.kind not in ("Exit", "Leave"):
             for p in sig.data_ins:
-                if p.name not in bound and p.default is None and p.name not in valued:
+                if p.name not in bound and p.default is None and p.name not in valued \
+                        and not (n.kind == "Return" and p.name in result_locals):
                     D("W0201", f"input '{p.name}' is unbound and has no default", G, n.id, p.name,
                       type=p.type)
         # exec outputs

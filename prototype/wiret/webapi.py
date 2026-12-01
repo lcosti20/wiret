@@ -486,10 +486,13 @@ def debug_run(source: str, func: str = "Main", deterministic: bool = False,
         values = fr.named_locals()
         vars_ = []
         if gdef:
-            for kind, items in (("parameter", gdef.params), ("local", gdef.locals)):
+            # a parameter's value passed in is `it.x`; its local `x` may have changed since
+            for kind, items, pre in (("parameter", gdef.params, "it."),
+                                     ("local", gdef.all_locals(), "")):
                 for p in items:
-                    if p.name in values:
-                        vars_.append([p.name, kind, p.type, format_value(p.type, values[p.name], idx)])
+                    if pre + p.name in values:
+                        vars_.append([pre + p.name, kind, p.type,
+                                      format_value(p.type, values[pre + p.name], idx)])
         pins = {}
         for (n, p), v in fr.pin_values().items():
             if "/" in n or "!" in n:

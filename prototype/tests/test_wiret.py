@@ -52,25 +52,25 @@ macro ForRange(in: exec, first: i32, last: i32) -> (each: exec, done: exec, inde
 
   node bump = SetLocal i(
     .value <- Add#<i32>(
-      .a <- cur
-      .b <- 1
-    )
+      .a <- cur,
+      .b <- 1,
+    ),
   )
   node cur = GetLocal i()
   node each_out = Exit each(
-    .index <- cur
+    .index <- cur,
   )
   node entry = Entry()
   node finish = Exit done()
   node init = SetLocal i(
-    .value <- entry.first
+    .value <- entry.first,
   )
   node seq = Sequence#count<2>()
   node test = Branch(
     .cond <- Le#<i32>(
-      .a <- cur
-      .b <- entry.last
-    )
+      .a <- cur,
+      .b <- entry.last,
+    ),
   )
 
   exec entry
@@ -136,11 +136,11 @@ class FormatTests(unittest.TestCase):
         text = module("""
 func F(x: i32) -> (y: i32) {
   exec   Entry( )
-  exec Return(.y <- Add#<i32>(.a <- x, .b <- 16,),)
+  exec Return(.y <- Add#<i32>(.a <- it.x, .b <- 16,),)
 }
 """, macros=False)
         out = print_module(parse(text))
-        self.assertIn("func F(x: i32) -> (y: i32) = Add#<i32>(\n  .a <- x\n  .b <- 16\n)\n", out)
+        self.assertIn("func F(x: i32) -> (y: i32) = Add#<i32>(\n  .a <- it.x,\n  .b <- 16,\n)\n", out)
         self.assertEqual(print_module(parse(out)), out)
 
     def test_single_use_nodes_are_written_inline(self):
@@ -149,14 +149,14 @@ func Main() {
   local score: i32
 
   exec Entry()
-  exec Call host.Log{pos=(980, 0)}(
-    .message <- Call std.string.Concat{pos=(780, 180)}(
-      .a <- "Your score is "
+  exec ~{(980, 0)} Call host.Log(
+    .message <- ~{(780, 180)} Call std.string.Concat(
+      .a <- "Your score is ",
       @note("Log needs text, so Convert turns the number into text.")
-      .b <- Convert#<i32, string>{pos=(600, 320)}(
-        .value <- GetLocal score{pos=(440, 420)}()
-      )
-    )
+      .b <- ~{(600, 320)} Convert#<i32, string>(
+        .value <- ~{(440, 420)} GetLocal score(),
+      ),
+    ),
   )
 }
 """, macros=False)
@@ -173,9 +173,9 @@ func Main() {
         g.node("1.message").binding("a").value = PinRef("1.message.b", "result")
         out = print_module(m)
         self.assertIn('  @note("Log needs text, so Convert turns the number into text.")\n'
-                      "  node convert = Convert#<i32, string>{pos=(600, 320)}(\n"
-                      "    .value <- GetLocal score{pos=(440, 420)}()\n  )\n", out)
-        self.assertIn("      .a <- convert\n      .b <- convert\n", out)
+                      "  node convert = ~{(600, 320)} Convert#<i32, string>(\n"
+                      "    .value <- ~{(440, 420)} GetLocal score(),\n  )\n", out)
+        self.assertIn("      .a <- convert,\n      .b <- convert,\n", out)
         self.assertEqual(print_module(parse(out)), out)
 
     def test_named_nodes_keep_their_names_and_order(self):
@@ -187,7 +187,7 @@ func F() -> (n: i32) {
   exec Entry()
   exec get
   exec Return(
-    .n <- get
+    .n <- get,
   )
 
   !exec seq
@@ -206,7 +206,7 @@ func G() -> (n: i32) = 1
 @x.acme.review("ok", level: 2)
 func F() {
   @Hash(1)
-  exec Entry{pos=(1, 2), label="Start", x.acme.pin=[a, b]}()
+  exec ~{(1, 2), label="Start", x.acme.pin=[a, b]} Entry()
 }
 """, macros=False)
         m = parse(text)
@@ -225,7 +225,7 @@ func F() {
   local x: i32
 
   @note("a group")
-  box {title="G", pos=(0, 0), size=(10, 10)}
+  pres ~{(0, 0), size=(10, 10), title="G"} Box()
 
   @doc("the start")
   exec Entry()
@@ -236,7 +236,7 @@ func F() {
         self.assertIn('@doc("Does F.")\n@keywords("a", "b")\n@note("second")\n'
                       '@note("first")\n@pure\nfunc F() {', out)
         self.assertIn('  @note("why")\n  local x: i32\n', out)
-        self.assertIn('  @note("a group")\n  box {title="G", pos=(0, 0), size=(10, 10)}\n', out)
+        self.assertIn('  @note("a group")\n  pres ~{(0, 0), size=(10, 10), title=\"G\"} Box()\n', out)
         self.assertIn('  @doc("the start")\n  exec Entry()\n', out)
         self.assertEqual(m.graph("F").node("0").meta[0].name, "doc")
         self.assertEqual(print_module(parse(out)), out)
@@ -248,7 +248,7 @@ func F() {
                            ('#[note("x")]\n  exec Entry()', "not #["),
                            ("exec Entry() @pure", "line above"),
                            ("flow {\n  }", "'exec' statements"),
-                           ("layout {\n  }", "pos=(x, y)")):
+                           ("layout {\n  }", "~{(x, y)}")):
             with self.subTest(body):
                 with self.assertRaises(ParseError) as cm:
                     parse(module(f"\nfunc F() {{\n  {body}\n}}\n", macros=False))
@@ -261,15 +261,15 @@ func F() {
         text = module("""
 func F() {
   node concat = Call host.Log(
-    .message <- "taken"
+    .message <- "taken",
   )
 
   exec Entry()
   exec Call host.Log(
     .message <- Call std.string.Concat(
-      .a <- "a"
-      .b <- "b"
-    )
+      .a <- "a",
+      .b <- "b",
+    ),
   )
   exec concat
   exec Call host.Log()
@@ -287,7 +287,7 @@ func F() {
         self.assertEqual(promoted(())[0], ["concat_2"])     # concat is taken
         names, out = promoted(("concat_2", "concat_3"))
         self.assertEqual(names, ["concat_4"])
-        self.assertIn("    .message <- concat_4\n", out)
+        self.assertIn("    .message <- concat_4,\n", out)
         self.assertEqual(promoted(("concat_2",), graph="G")[0], ["concat_2"])
 
     def test_inputs_go_in_parentheses_one_per_line(self):
@@ -295,14 +295,14 @@ func F() {
 func F() {
   exec Entry()
   exec Call host.Log(
-    .message <- "hi"
+    .message <- "hi",
   )
 }
 """, macros=False)
         self.assertEqual(print_module(parse(text)), text)
         # one line, or a comma after each input: read the same
         for form in ('Call host.Log(.message <- "hi")', 'Call host.Log(\n    .message <- "hi",\n  )'):
-            one = text.replace('Call host.Log(\n    .message <- "hi"\n  )', form)
+            one = text.replace('Call host.Log(\n    .message <- "hi",\n  )', form)
             self.assertEqual(print_module(parse(one)), text)
 
     def test_old_syntax_is_rejected_with_a_hint(self):
@@ -316,8 +316,15 @@ func F() {
                            ("exec Add#<i32>(.a <- Call host.Log())", "no output"),
                            ('exec Call host.Log() .message <- "hi"', "-> {"),
                            ("exec Sequence() @count(2)", "#count<2>"),
-                           ("exec Sequence().then[0](a) -> {\n  }", "'.then[0]|name, ...| -> {"),
-                           ("exec Sequence().then[0]|a| ", "write '.then[0]|a| -> {"),
+                           ("exec Sequence().then[0](a) -> {\n  }", "'.then[0]|.name, ...| -> {"),
+                           ("exec Sequence().then[0]|a| ", "with its dot, '.a'"),
+                           ("exec Sequence().then[0]|.a| ", "before a block"),
+                           ("exec Sequence{pos=(0, 0)}()", "'~{(x, y), label=\"...\"} Kind(...)'"),
+                           ("exec ~{pos=(0, 0)} Sequence()", "without 'pos='"),
+                           ('exec ~{label="x"} Sequence()', "starts with its position"),
+                           ('box {title="x", pos=(0, 0), size=(9, 9)}', "pres ~{(x, y)"),
+                           ('exec Call std.string.Concat(\n    .a <- "hi"\n    .b <- "x"\n  )',
+                            "separated by commas"),
                            ("node entry = Entry()\n  entry -> entry", "expected 'exec'")):
             with self.subTest(body):
                 with self.assertRaises(ParseError) as cm:
@@ -342,13 +349,13 @@ func F() {
   // the start
   //
   //   indented, as written
-  exec Entry{pos=(0, 0)}()
+  exec ~{(0, 0)} Entry()
   // first
   exec Call host.Log(
     // what it says
     .message <- Format "{n} items"(
-      .n <- 3
-    )
+      .n <- 3,
+    ),
   )
 }
 """, macros=False)
@@ -396,22 +403,22 @@ func SayHiThreeTimes() {
   local count: i32 = 0
 
   node say_hi = Call host.Log(
-    .message <- "Hi!"
+    .message <- "Hi!",
   )
 
   exec Entry()
   exec say_hi
   exec SetLocal count(
     .value <- Add#<i32>(
-      .a <- GetLocal count()
-      .b <- 1
-    )
+      .a <- GetLocal count(),
+      .b <- 1,
+    ),
   )
   exec Branch(
     .cond <- Ge#<i32>(
-      .a <- GetLocal count()
-      .b <- 3
-    )
+      .a <- GetLocal count(),
+      .b <- 3,
+    ),
   ).then -> {
     exec Return()
   }.else
@@ -448,14 +455,14 @@ func F() {
 func F(c: bool) {
   exec Entry()
   exec Branch(
-    .cond <- c
+    .cond <- it.c,
   ).then -> {
     exec Call host.Log(
-      .message <- "yes"
+      .message <- "yes",
     )
   }.else
   exec Call host.Log(
-    .message <- "after"
+    .message <- "after",
   )
 }
 """, macros=False)
@@ -463,9 +470,9 @@ func F(c: bool) {
         g = m.graph("F")
         g.node("1.then.0").execs.append(ExecOut(None, "2"))     # yes -> after
         out = print_module(m)
-        self.assertIn("  node log = Call host.Log(\n    .message <- \"after\"\n  )\n", out)
+        self.assertIn("  node log = Call host.Log(\n    .message <- \"after\",\n  )\n", out)
         # it is written where the branch's flattened else enters it, the then block goes to it
-        self.assertIn("      .message <- \"yes\"\n    )\n    goto log\n  }.else\n  exec log\n}\n", out)
+        self.assertIn("      .message <- \"yes\",\n    )\n    goto log\n  }.else\n  exec log\n}\n", out)
         self.assertEqual(print_module(parse(out)), out)
         self.assertEqual(run(out, "F", 1)[1], ["yes", "after"])
 
@@ -476,21 +483,21 @@ func F() {
 
   @note("Declared, but its exec input is not wired.")
   !exec Call host.Log(
-    .message <- "alone"
+    .message <- "alone",
   )
 
   !{
     @note("Wired to each other, but not to Entry.")
     exec Call host.Log(
-      .message <- "a"
+      .message <- "a",
     )
     exec Call host.Log(
-      .message <- "b"
+      .message <- "b",
     )
   }
 
   !Add#<i32>(
-    .a <- 1
+    .a <- 1,
   )
 }
 """, macros=False)
@@ -507,10 +514,10 @@ func F() {
   exec Entry()
   @disabled
   exec Call host.Log(
-    .message <- "skipped"
+    .message <- "skipped",
   )
   exec Call host.Log(
-    .message <- "runs"
+    .message <- "runs",
   )
 }
 """, macros=False)
@@ -524,26 +531,26 @@ func F() -> (n: i32) {
 
   exec Entry()
   exec Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 100
-  ).each|index, break| -> {
+    .first <- 1,
+    .last <- 100,
+  ).each|.index, .break| -> {
     exec SetLocal total(
       .value <- Add#<i32>(
-        .a <- GetLocal total()
-        .b <- index
-      )
+        .a <- GetLocal total(),
+        .b <- it.index,
+      ),
     )
     exec Branch(
       .cond <- Ge#<i32>(
-        .a <- index
-        .b <- 4
-      )
+        .a <- it.index,
+        .b <- 4,
+      ),
     ).then -> {
-      goto break
+      goto it.break
     }
   }.done
   exec Return(
-    .n <- GetLocal total()
+    .n <- GetLocal total(),
   )
 }
 """, macros=False)
@@ -551,13 +558,13 @@ func F() -> (n: i32) {
         self.assertEqual(codes(text), [])
         self.assertEqual(run(text, "F")[0], [10])
         # `.done` written as a block reads the same, and is kept as written
-        block = text.replace("  }.done\n  exec Return(\n    .n <- GetLocal total()\n  )\n",
-                             "  }.done -> {\n    exec Return(\n      .n <- GetLocal total()\n"
+        block = text.replace("  }.done\n  exec Return(\n    .n <- GetLocal total(),\n  )\n",
+                             "  }.done -> {\n    exec Return(\n      .n <- GetLocal total(),\n"
                              "    )\n  }\n")
         self.assertEqual(print_module(parse(block)), block)
         self.assertEqual(semantic_hash(parse(block)), semantic_hash(parse(text)))
         # a name an output block binds is only in that block: outside, it names nothing
-        outside = text.replace("    .n <- GetLocal total()\n", "    .n <- index\n")
+        outside = text.replace("    .n <- GetLocal total(),\n", "    .n <- it.index,\n")
         self.assertIn("E0101", codes(outside))
 
     def test_static_methods_implicit_self_and_defaults(self):
@@ -568,13 +575,13 @@ class Counter {
   func Bump(self, by: i32 = 1) {
     exec Entry()
     exec SetField Counter.n(
-      .obj <- self
+      .obj <- it.self,
       .value <- Add#<i32>(
         .a <- GetField Counter.n(
-          .obj <- self
-        )
-        .b <- by
-      )
+          .obj <- it.self,
+        ),
+        .b <- it.by,
+      ),
     )
   }
 
@@ -584,11 +591,11 @@ class Counter {
     exec Entry()
     exec c
     exec SetField Counter.n(
-      .obj <- c
-      .value <- start
+      .obj <- c,
+      .value <- it.start,
     )
     exec Return(
-      .c <- c
+      .c <- c,
     )
   }
 
@@ -596,7 +603,7 @@ class Counter {
     exec Entry()
     exec Call Counter.Bump()
     exec Call Counter.Bump(
-      .by <- 10
+      .by <- 10,
     )
   }
 }
@@ -607,12 +614,12 @@ func Main() -> (n: i32) {
   exec Entry()
   exec c
   exec Call Counter.Twice(
-    .self <- c
+    .self <- c,
   )
   exec Return(
     .n <- GetField Counter.n(
-      .obj <- c
-    )
+      .obj <- c,
+    ),
   )
 }
 """, macros=False)
@@ -641,17 +648,17 @@ func Main() -> (n: i32) {
 func F() -> (x: i32, y: i32) {
   exec Entry()
   exec Return(
-    .x <- 1
-    .y <- 2
+    .x <- 1,
+    .y <- 2,
   )
 }
 """, macros=False)
         b = a.replace(".x <- 1\n", ".x <- 1,\n").replace(".y <- 2\n", ".y <- 2,\n")
-        c = a.replace("(\n    .x <- 1\n    .y <- 2\n  )", "(.x <- 1, .y <- 2)")
+        c = a.replace("(\n    .x <- 1,\n    .y <- 2,\n  )", "(.x <- 1, .y <- 2)")
         for text in (b, c):
             self.assertEqual(print_module(parse(text)), a)
         with self.assertRaises(ParseError):
-            parse(a.replace("(\n    .x <- 1\n    .y <- 2\n  )", "(.x <- 1 .y <- 2)"))
+            parse(a.replace("(\n    .x <- 1,\n    .y <- 2,\n  )", "(.x <- 1 .y <- 2)"))
 
 
 TYPE_DECLS = """
@@ -679,7 +686,7 @@ struct Vec2 {
 func Main() {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "hi"
+    .message <- "hi",
   )
 
   exec entry
@@ -1008,9 +1015,9 @@ func Spawn() -> (e: Enemy) {
   node entry = Entry()
   node r = Return(
     .e <- MakeStruct Enemy(
-      .pos <- MakeStruct Vec2()
-      .mode <- Mode::Chase
-    )
+      .pos <- MakeStruct Vec2(),
+      .mode <- Mode::Chase,
+    ),
   )
 
   exec entry
@@ -1019,51 +1026,51 @@ func Spawn() -> (e: Enemy) {
 
 func Step(e: Enemy) -> (out: Enemy, fleeing: bool) {
   node chased = WithField Enemy.pos(
-    .obj <- entry.e
+    .obj <- entry.e,
     .value <- MakeStruct Vec2(
       .x <- Add#<f32>(
-        .a <- parts.x
-        .b <- 1
-      )
-      .y <- parts.y
-    )
+        .a <- parts.x,
+        .b <- 1,
+      ),
+      .y <- parts.y,
+    ),
   )
   node entry = Entry()
   node mode = GetField Enemy.mode(
-    .obj <- entry.e
+    .obj <- entry.e,
   )
   node parts = BreakStruct Vec2(
     .obj <- GetField Enemy.pos(
-      .obj <- entry.e
-    )
+      .obj <- entry.e,
+    ),
   )
   node r1 = Return(
-    .out <- chased
+    .out <- chased,
     .fleeing <- Eq#<Mode>(
-      .a <- mode
-      .b <- Mode::Flee
-    )
+      .a <- mode,
+      .b <- Mode::Flee,
+    ),
   )
   node r2 = Return(
-    .out <- entry.e
+    .out <- entry.e,
     .fleeing <- Lt#<Mode>(
-      .a <- mode
-      .b <- Mode::Flee
-    )
+      .a <- mode,
+      .b <- Mode::Flee,
+    ),
   )
   node sw = Switch#<Mode>#cases<2>(
     .value <- Select#<Mode>(
       .cond <- Eq#<Enemy>(
-        .a <- entry.e
-        .b <- chased
-      )
-      .a <- Mode::Idle
+        .a <- entry.e,
+        .b <- chased,
+      ),
+      .a <- Mode::Idle,
       .b <- Convert#<u8, Mode>(
         .value <- Convert#<Mode, u8>(
-          .value <- mode
-        )
-      )
-    )
+          .value <- mode,
+        ),
+      ),
+    ),
   )
 
   exec entry
@@ -1103,7 +1110,7 @@ class StructNodeTests(unittest.TestCase):
         self.assertEqual(enemy.field("mode").default.kind, "enum")
         # MakeStruct inputs default to the field's declared default, else to the zero value
         spawn = parse(text.replace("      .mode <- Mode::Chase\n",
-                                   "      .mode <- Mode::Idle\n      .hp <- 10\n"))
+                                   "      .mode <- Mode::Idle,\n      .hp <- 10\n"))
         self.assertEqual(print_module(spawn), text.replace("      .mode <- Mode::Chase\n", ""))
 
     def test_pins(self):
@@ -1246,7 +1253,7 @@ enum Mode {
 func G(m: Mode) {
   exec Entry()
   exec Switch#<Mode>#cases<Mode::Idle>(
-    .value <- m
+    .value <- it.m,
   )
 }
 """, macros=False)))
@@ -1257,10 +1264,10 @@ func G(m: Mode) {
 func G(v: i32) {
   exec Entry()
   exec Branch(
-    .cond <- true
+    .cond <- true,
   ).true 3 -> {}
   !exec Switch#<i32>#cases<1>(
-    .value <- v
+    .value <- it.v,
   ).case[0] -> {}
 }
 """, macros=False)
@@ -1276,7 +1283,7 @@ func G() {
   exec Entry()
   exec Sequence#count<2>().then0 -> {
     exec Call host.Log(
-      .message <- "hi"
+      .message <- "hi",
     )
   }
 }
@@ -1292,10 +1299,10 @@ func G() {
         text = module("""
 func G() -> (n: i32) = ArrayLength#<i32>(
   .array <- MakeArray#<i32>#count<3>(
-    .item[0] <- 1
-    .item[1] <- 2
-    .item[2] <- 3
-  )
+    .item[0] <- 1,
+    .item[1] <- 2,
+    .item[2] <- 3,
+  ),
 )
 """, macros=False)
         self.assertEqual(print_module(parse(text)), text)
@@ -1345,21 +1352,21 @@ func G() -> (n: i32) = ArrayLength#<i32>(
 func Pick(v: i32, lim: i32) -> (r: string) {
   exec Entry()
   exec Switch#<i32>#cases<3>(
-    .value <- v
-  ).case[0] lim -> {
+    .value <- it.v,
+  ).case[0] it.lim -> {
     exec Return(
-      .r <- "lim"
+      .r <- "lim",
     )
   }.case[1] Add#<i32>(
-    .a <- lim
-    .b <- 1
+    .a <- it.lim,
+    .b <- 1,
   ) -> {
     exec Return(
-      .r <- "lim+1"
+      .r <- "lim+1",
     )
   }.case[2] 0 -> {}.default -> {
     exec Return(
-      .r <- "other"
+      .r <- "other",
     )
   }
 }
@@ -1377,16 +1384,16 @@ func Pick(v: i32, lim: i32) -> (r: string) {
         text = module("""
 func Main() {
   node loop = Macro ForRange(
-    .first <- 0
-    .last <- 2
+    .first <- 0,
+    .last <- 2,
   )
 
   exec Entry()
-  exec loop.each|index| -> {
+  exec loop.each|.index| -> {
     exec Call host.Log(
       .message <- Convert#<i32,string>(
-        .value <- index
-      )
+        .value <- it.index,
+      ),
     )
   }
 }
@@ -1412,16 +1419,16 @@ struct Vec2 {
 func Main() {
   node entry = Entry()
   node v = MakeStruct Vec2(
-    .x <- 2
+    .x <- 2,
   )
   node x = GetField Vec2.x(
-    .obj <- v
+    .obj <- v,
   )
   node text = Convert#<f32, string>(
-    .value <- x
+    .value <- x,
   )
   node log = Call host.Log(
-    .message <- text
+    .message <- text,
   )
 
   exec entry
@@ -1518,11 +1525,11 @@ func Defaults() -> (local_e: Enemy, global_e: Enemy, m: Mode, s: Mode, made: Ene
   node le = GetLocal e()
   node mk = MakeStruct Enemy()
   node r = Return(
-    .local_e <- le
-    .global_e <- ge
-    .m <- gm
-    .s <- st
-    .made <- mk
+    .local_e <- le,
+    .global_e <- ge,
+    .m <- gm,
+    .s <- st,
+    .made <- mk,
   )
   node st = GetVar START()
 
@@ -1533,16 +1540,16 @@ func Defaults() -> (local_e: Enemy, global_e: Enemy, m: Mode, s: Mode, made: Ene
 func Equal(a: Enemy, b: Enemy) -> (eq: bool, ne: bool) {
   node entry = Entry()
   node eq = Eq#<Enemy>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node ne = Ne#<Enemy>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node r = Return(
-    .eq <- eq
-    .ne <- ne
+    .eq <- eq,
+    .ne <- ne,
   )
 
   exec entry
@@ -1552,11 +1559,11 @@ func Equal(a: Enemy, b: Enemy) -> (eq: bool, ne: bool) {
 func Far() -> (w: Wide, back: i64) {
   node entry = Entry()
   node to_int = Convert#<Wide, i64>(
-    .value <- Wide::Far
+    .value <- Wide::Far,
   )
   node r = Return(
-    .w <- Wide::Far
-    .back <- to_int
+    .w <- Wide::Far,
+    .back <- to_int,
   )
 
   exec entry
@@ -1566,10 +1573,10 @@ func Far() -> (w: Wide, back: i64) {
 func Leaf(name: string) -> (t: Tree) {
   node entry = Entry()
   node r = Return(
-    .t <- tree
+    .t <- tree,
   )
   node tree = MakeStruct Tree(
-    .label <- entry.name
+    .label <- entry.name,
   )
 
   exec entry
@@ -1578,17 +1585,17 @@ func Leaf(name: string) -> (t: Tree) {
 
 func Pick(m: Mode) -> (word: string) {
   node chase = Return(
-    .word <- "chase"
+    .word <- "chase",
   )
   node entry = Entry()
   node other = Return(
-    .word <- "other"
+    .word <- "other",
   )
   node sw = Switch#<Mode>#cases<2>(
-    .value <- entry.m
+    .value <- entry.m,
   )
   node wait = Return(
-    .word <- "wait"
+    .word <- "wait",
   )
 
   exec entry
@@ -1605,41 +1612,41 @@ func Points(n: i32) -> (path: Path, last_x: f32, count: i32) {
   local pts: array#<Vec2>
 
   node add = ArrayAdd#<Vec2> pts(
-    .item <- point
+    .item <- point,
   )
   node entry = Entry()
   node get = ArrayGet#<Vec2>(
-    .array <- now
-    .index <- last
+    .array <- now,
+    .index <- last,
   )
   node last = Sub#<i32>(
-    .a <- len
-    .b <- 1
+    .a <- len,
+    .b <- 1,
   )
   node len = ArrayLength#<Vec2>(
-    .array <- now
+    .array <- now,
   )
   node loop = Macro std.flow.ForRange(
-    .first <- 0
-    .last <- entry.n
+    .first <- 0,
+    .last <- entry.n,
   )
   node now = GetLocal pts()
   node path = MakeStruct Path(
-    .points <- now
+    .points <- now,
   )
   node point = MakeStruct Vec2(
-    .x <- x
+    .x <- x,
   )
   node r = Return(
-    .path <- path
-    .last_x <- x_of
-    .count <- len
+    .path <- path,
+    .last_x <- x_of,
+    .count <- len,
   )
   node x = Convert#<i32, f32>(
-    .value <- loop.index
+    .value <- loop.index,
   )
   node x_of = GetField Vec2.x(
-    .obj <- get
+    .obj <- get,
   )
 
   exec entry
@@ -1864,38 +1871,38 @@ func Count(words: array#<string>) -> (counts: map#<string, i32>, n: i32, first: 
   local m: map#<string, i32>
 
   node add = MapSet#<string, i32> m(
-    .key <- w.item
-    .value <- plus
+    .key <- w.item,
+    .value <- plus,
   )
   node cur = GetLocal m()
   node entry = Entry()
   node find = MapFind#<string, i32>(
-    .map <- cur
-    .key <- w.item
+    .map <- cur,
+    .key <- w.item,
   )
   node k0 = MapKeyAt#<string, i32>(
-    .map <- cur
-    .index <- 0
+    .map <- cur,
+    .index <- 0,
   )
   node len = MapLength#<string, i32>(
-    .map <- cur
+    .map <- cur,
   )
   node plus = Add#<i32>(
-    .a <- find.value
-    .b <- 1
+    .a <- find.value,
+    .b <- 1,
   )
   node r = Return(
-    .counts <- cur
-    .n <- len
-    .first <- k0
-    .firstn <- v0
+    .counts <- cur,
+    .n <- len,
+    .first <- k0,
+    .firstn <- v0,
   )
   node v0 = MapValueAt#<string, i32>(
-    .map <- cur
-    .index <- 0
+    .map <- cur,
+    .index <- 0,
   )
   node w = Macro std.flow.ForEach#<string>(
-    .array <- entry.words
+    .array <- entry.words,
   )
 
   exec entry
@@ -1910,30 +1917,30 @@ func Describe(m: map#<string, i32>) -> (text: string) {
   local acc: string
 
   node add = SetLocal acc(
-    .value <- line
+    .value <- line,
   )
   node entry = Entry()
   node eq = Call std.string.Concat(
-    .a <- loop.key
-    .b <- "="
+    .a <- loop.key,
+    .b <- "=",
   )
   node kv = Call std.string.Concat(
-    .a <- eq
-    .b <- num
+    .a <- eq,
+    .b <- num,
   )
   node line = Call std.string.Concat(
-    .a <- old
-    .b <- kv
+    .a <- old,
+    .b <- kv,
   )
   node loop = Macro std.flow.ForEachMap#<string, i32>(
-    .map <- entry.m
+    .map <- entry.m,
   )
   node num = Convert#<i32, string>(
-    .value <- loop.value
+    .value <- loop.value,
   )
   node old = GetLocal acc()
   node r = Return(
-    .text <- old
+    .text <- old,
   )
 
   exec entry
@@ -1949,24 +1956,24 @@ func Missing(m: map#<string, i32>, key: string) -> (value: i32, found: bool, rem
 
   node entry = Entry()
   node find = MapFind#<string, i32>(
-    .map <- entry.m
-    .key <- entry.key
+    .map <- entry.m,
+    .key <- entry.key,
   )
   node keep = SetLocal copy(
-    .value <- entry.m
+    .value <- entry.m,
   )
   node left = MapLength#<string, i32>(
-    .map <- now
+    .map <- now,
   )
   node now = GetLocal copy()
   node r = Return(
-    .value <- find.value
-    .found <- find.found
-    .removed <- rm
-    .left <- left
+    .value <- find.value,
+    .found <- find.found,
+    .removed <- rm,
+    .left <- left,
   )
   node rm = MapRemove#<string, i32> copy(
-    .key <- entry.key
+    .key <- entry.key,
   )
 
   exec entry
@@ -1979,22 +1986,22 @@ func Nans() -> (size: i32) {
   local s: set#<f64>
 
   node a = SetAdd#<f64> s(
-    .item <- nan
+    .item <- nan,
   )
   node b = SetAdd#<f64> s(
-    .item <- nan
+    .item <- nan,
   )
   node entry = Entry()
   node nan = Div#<f64>(
-    .a <- 0.0
-    .b <- 0.0
+    .a <- 0.0,
+    .b <- 0.0,
   )
   node now = GetLocal s()
   node r = Return(
-    .size <- size
+    .size <- size,
   )
   node size = SetLength#<f64>(
-    .set <- now
+    .set <- now,
   )
 
   exec entry
@@ -2005,12 +2012,12 @@ func Nans() -> (size: i32) {
 
 func OutOfRange(m: map#<string, i32>) -> (k: string) {
   node at = MapKeyAt#<string, i32>(
-    .map <- entry.m
-    .index <- 5
+    .map <- entry.m,
+    .index <- 5,
   )
   node entry = Entry()
   node r = Return(
-    .k <- at
+    .k <- at,
   )
 
   exec entry
@@ -2021,33 +2028,33 @@ func Place(g: Grid, x: i32, y: i32) -> (g2: Grid, what: string, found: bool) {
   local cells: map#<Cell, string>
 
   node at = MakeStruct Cell(
-    .x <- entry.x
-    .y <- entry.y
+    .x <- entry.x,
+    .y <- entry.y,
   )
   node entry = Entry()
   node find = MapFind#<Cell, string>(
-    .map <- now
-    .key <- at
+    .map <- now,
+    .key <- at,
   )
   node get = GetField Grid.cells(
-    .obj <- entry.g
+    .obj <- entry.g,
   )
   node load = SetLocal cells(
-    .value <- get
+    .value <- get,
   )
   node now = GetLocal cells()
   node put = MapSet#<Cell, string> cells(
-    .key <- at
-    .value <- "tree"
+    .key <- at,
+    .value <- "tree",
   )
   node r = Return(
-    .g2 <- out
-    .what <- find.value
-    .found <- find.found
+    .g2 <- out,
+    .what <- find.value,
+    .found <- find.found,
   )
   node out = WithField Grid.cells(
-    .obj <- entry.g
-    .value <- now
+    .obj <- entry.g,
+    .value <- now,
   )
 
   exec entry
@@ -2058,25 +2065,25 @@ func Place(g: Grid, x: i32, y: i32) -> (g2: Grid, what: string, found: bool) {
 
 func Remember(x: i32) -> (added: bool, size: i32, has: bool, removed: bool) {
   node add = SetAdd#<i32> seen(
-    .item <- entry.x
+    .item <- entry.x,
   )
   node entry = Entry()
   node has = SetHas#<i32>(
-    .set <- now
-    .item <- entry.x
+    .set <- now,
+    .item <- entry.x,
   )
   node now = GetVar seen()
   node r = Return(
-    .added <- add
-    .size <- size
-    .has <- has
-    .removed <- rm
+    .added <- add,
+    .size <- size,
+    .has <- has,
+    .removed <- rm,
   )
   node rm = SetRemove#<i32> seen(
-    .item <- 999
+    .item <- 999,
   )
   node size = SetLength#<i32>(
-    .set <- now
+    .set <- now,
   )
 
   exec entry
@@ -2155,17 +2162,17 @@ func F(a: map#<array#<i32>, i32>, b: set#<Tree>, c: map#<string, Tree>) -> (y: i
 
   node entry = Entry()
   node f1 = MapFind#<i32>(
-    .key <- 1
+    .key <- 1,
   )
   node m1 = MapSet#<string, i32>(
-    .key <- "a"
-    .value <- 1
+    .key <- "a",
+    .value <- 1,
   )
   node m2 = MapSet#<string, f32> m(
-    .key <- "a"
+    .key <- "a",
   )
   node s1 = SetAdd#<i32> s(
-    .item <- 1
+    .item <- 1,
   )
   node s2 = SetHas#<Tree>()
 
@@ -2269,12 +2276,12 @@ func Add1(v: i32) -> (r: i32, s: i32) {
 
   node entry = Entry()
   node plus = Add#<i32>(
-    .a <- entry.v
-    .b <- 1
+    .a <- entry.v,
+    .b <- 1,
   )
   node ret = Return(
-    .r <- plus
-    .s <- plus
+    .r <- plus,
+    .s <- plus,
   )
 
   exec entry
@@ -2314,13 +2321,13 @@ func {name}(a: {ty}, b: {ty}) -> (eq: bool, ne: bool) {{
   exec Entry()
   exec Return(
     .eq <- Eq#<{ty}>(
-      .a <- a
-      .b <- b
-    )
+      .a <- it.a,
+      .b <- it.b,
+    ),
     .ne <- Ne#<{ty}>(
-      .a <- a
-      .b <- b
-    )
+      .a <- it.a,
+      .b <- it.b,
+    ),
   )
 }}
 """ for name, ty in (("Arrays", "array#<f64>"), ("Nested", "array#<array#<i32>>"),
@@ -2570,11 +2577,11 @@ struct Vec2 {
 func Double(v: i32) -> (r: i32) {
   node entry = Entry()
   node ret = Return(
-    .r <- twice
+    .r <- twice,
   )
   node twice = Add#<i32>(
-    .a <- entry.v
-    .b <- entry.v
+    .a <- entry.v,
+    .b <- entry.v,
   )
 
   exec entry
@@ -2585,34 +2592,34 @@ func Main(m: Mode) -> (out: i32, len: f32, word: string) {
   local acc: i32
 
   node call = Call Double(
-    .v <- 21
+    .v <- 21,
   )
   node entry = Entry()
   node get = GetLocal acc()
   node len = GetField Vec2.x(
-    .obj <- make
+    .obj <- make,
   )
   node make = MakeStruct Vec2(
-    .x <- 3.5
+    .x <- 3.5,
   )
   node parts = BreakStruct Vec2(
-    .obj <- make
+    .obj <- make,
   )
   node r_idle = Return(
-    .out <- get
-    .len <- parts.x
-    .word <- "idle"
+    .out <- get,
+    .len <- parts.x,
+    .word <- "idle",
   )
   node r_run = Return(
-    .out <- get
-    .len <- len
-    .word <- "run"
+    .out <- get,
+    .len <- len,
+    .word <- "run",
   )
   node save = SetLocal acc(
-    .value <- call
+    .value <- call,
   )
   node sw = Switch#<Mode>#cases<1>(
-    .value <- entry.m
+    .value <- entry.m,
   )
 
   exec entry
@@ -2664,13 +2671,13 @@ class EditTests(unittest.TestCase):
         self.assertTrue(r.ok, r.error)
         self.assertEqual([d.code for d in r.diagnostics], [])
         self.assertEqual(print_module(parse(r.text)), r.text)
-        self.assertIn('  @note("Says hi.")\n  node log = Call host.Log{pos=(100, 50), label="Greet"}(\n'
-                      '    .message <- "hello"\n  )\n', r.text)
+        self.assertIn('  @note("Says hi.")\n  node log = ~{(100, 50), label="Greet"} Call host.Log(\n'
+                      '    .message <- "hello",\n  )\n', r.text)
         self.assertIn("  exec entry\n  exec log\n  exec save\n", r.text)
         self.assertIn("node sw = Switch#<Mode>#cases<2>(", r.text)
         self.assertIn("exec sw.case[0] Mode::Idle -> {\n    exec r_idle\n  }.case[1] Mode::Run -> {\n"
                       "    exec r_run\n  }", r.text)
-        self.assertIn("+  node log = Call host.Log", r.diff)
+        self.assertIn('+  node log = ~{(100, 50), label="Greet"} Call host.Log', r.diff)
         self.assertEqual(r.hash, hash_of(r.text))
         self.assertEqual(run(r.text, "Main", 0)[1], ["hello"])
         self.assertEqual(run(r.text, "Main", 1)[0][2], "run")
@@ -2761,8 +2768,8 @@ class RenameTests(unittest.TestCase):
         text = self.renamed("func", "Double", "Twice")
         self.assertIn("  node call = Call Twice(\n", text)
         text = self.renamed("param", "v", "n")
-        self.assertIn("    .a <- entry.n\n    .b <- entry.n\n", text)
-        self.assertIn("    .n <- 21\n", text)
+        self.assertIn("    .a <- entry.n,\n    .b <- entry.n,\n", text)
+        self.assertIn("    .n <- 21,\n", text)
         text = self.renamed("result", "r", "doubled")
         self.assertRegex(text, r'-> \(@id\("\w+"\) doubled: i32')
         text = self.renamed("local", "acc", "total")
@@ -2772,8 +2779,8 @@ class RenameTests(unittest.TestCase):
     def test_struct_and_field(self):
         text = self.renamed("field", "x", "across")
         self.assertIn("  node len = GetField Vec2.across(\n", text)
-        self.assertIn("    .across <- 3.5\n", text)
-        self.assertIn("    .len <- parts.across\n", text)
+        self.assertIn("    .across <- 3.5,\n", text)
+        self.assertIn("    .len <- parts.across,\n", text)
         text = self.renamed("struct", "Vec2", "Point")
         self.assertIn("node make = MakeStruct Point(\n", text)
         self.assertIn("  node len = GetField Point.across(\n", text)
@@ -2795,7 +2802,7 @@ macro Twice(go: exec, skip: exec) -> (out: exec) {
   node entry = Entry()
   node leave = Exit out()
   node log = Call host.Log(
-    .message <- "tick"
+    .message <- "tick",
   )
   node seq = Sequence#count<2>()
 
@@ -2812,7 +2819,7 @@ macro Twice(go: exec, skip: exec) -> (out: exec) {
 
 func Main() {
   node after = Call host.Log(
-    .message <- "done"
+    .message <- "done",
   )
   node entry = Entry()
   node t = Macro Twice()
@@ -2863,35 +2870,35 @@ extern func host.Log(message: string)
 
 func Double(v: i32) -> (r: i32, s: i32) {
   node twice = Add#<i32>(
-    .a <- v
-    .b <- v
+    .a <- it.v,
+    .b <- it.v,
   )
 
   exec Entry()
   exec Return(
-    .r <- twice
-    .s <- twice
+    .r <- twice,
+    .s <- twice,
   )
 }
 
 func Main() {
-  box {title="Group", pos=(0, 0), size=(300, 100)}
+  pres ~{(0, 0), size=(300, 100), title="Group"} Box()
 
   @note("Says hello.")
-  node a = Call host.Log{pos=(100, 0)}(
-    .message <- "a"
+  node a = ~{(100, 0)} Call host.Log(
+    .message <- "a",
   )
-  node b = Call host.Log{pos=(200, 0)}(
-    .message <- "b"
+  node b = ~{(200, 0)} Call host.Log(
+    .message <- "b",
   )
 
-  exec Entry{pos=(0, 0)}()
+  exec ~{(0, 0)} Entry()
   exec a
   exec b
 }
 """
 
-CALL_D = ("  node d = Call Double(\n    .v <- 2\n  )\n", "  exec b\n  exec d\n")
+CALL_D = ("  node d = Call Double(\n    .v <- 2,\n  )\n", "  exec b\n  exec d\n")
 
 
 def sub(text, old, new):
@@ -2901,8 +2908,8 @@ def sub(text, old, new):
 
 def with_call_d(text):
     """`text` with a node d that calls Double, run after b."""
-    text = sub(text, "\n\n  exec Entry{pos=(0, 0)}()", "\n" + CALL_D[0].rstrip("\n")
-               + "\n\n  exec Entry{pos=(0, 0)}()")
+    text = sub(text, "\n\n  exec ~{(0, 0)} Entry()", "\n" + CALL_D[0].rstrip("\n")
+               + "\n\n  exec ~{(0, 0)} Entry()")
     return sub(text, "  exec b\n", CALL_D[1])
 
 
@@ -2930,34 +2937,34 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(r.text, ours)
 
     def test_per_field_merge_inside_one_node(self):
-        ours = sub(MERGE_BASE, "    .b <- v\n", "    .b <- 3\n")
+        ours = sub(MERGE_BASE, "    .b <- it.v,\n", "    .b <- 3,\n")
         theirs = sub(MERGE_BASE, "node twice = Add#<i32>(", "node twice = Mul#<i32>(")
         r = self.merge(ours, theirs)
         self.assertTrue(r.clean)
-        self.assertIn("  node twice = Mul#<i32>(\n    .a <- v\n    .b <- 3\n  )\n", r.text)
+        self.assertIn("  node twice = Mul#<i32>(\n    .a <- it.v,\n    .b <- 3,\n  )\n", r.text)
 
     def test_anonymous_nodes_merge_by_position(self):
-        r = self.merge(sub(MERGE_BASE, "    .r <- twice\n", "    .r <- 1\n"),
-                       sub(MERGE_BASE, "    .s <- twice\n", "    .s <- 2\n"))
+        r = self.merge(sub(MERGE_BASE, "    .r <- twice,\n", "    .r <- 1,\n"),
+                       sub(MERGE_BASE, "    .s <- twice,\n", "    .s <- 2,\n"))
         self.assertTrue(r.clean)
-        self.assertIn("  exec Return(\n    .r <- 1\n    .s <- 2\n  )\n", r.text)
+        self.assertIn("  exec Return(\n    .r <- 1,\n    .s <- 2,\n  )\n", r.text)
 
     def test_conflicting_binding_is_one_line_each(self):
         r = self.merge(sub(MERGE_BASE, '.message <- "a"', '.message <- "ours"'),
                        sub(MERGE_BASE, '.message <- "a"', '.message <- "theirs"'))
         self.assertFalse(r.clean)
         self.assertEqual([c.where for c in r.conflicts], ["Main.a.message"])
-        self.assertIn('<<<<<<< ours (Main.a.message)\n    .message <- "ours"\n=======\n'
-                      '    .message <- "theirs"\n>>>>>>> theirs\n', r.text)
+        self.assertIn('<<<<<<< ours (Main.a.message)\n    .message <- "ours",\n=======\n'
+                      '    .message <- "theirs",\n>>>>>>> theirs\n', r.text)
 
     def test_delete_against_change_is_a_conflict(self):
-        ours = (MERGE_BASE.replace('  node b = Call host.Log{pos=(200, 0)}(\n    .message <- "b"\n'
+        ours = (MERGE_BASE.replace('  node b = ~{(200, 0)} Call host.Log(\n    .message <- "b",\n'
                                    '  )\n', "").replace("  exec b\n", ""))
         r = self.merge(ours, sub(MERGE_BASE, '.message <- "b"', '.message <- "B"'))
         self.assertEqual([c.what for c in r.conflicts],
                          ["node deleted in ours, changed in the other"])
         self.assertIn("<<<<<<< ours (Main.b)\n", r.text)
-        self.assertIn('  node b = Call host.Log{pos=(200, 0)}(\n    .message <- "B"\n  )\n', r.text)
+        self.assertIn('  node b = ~{(200, 0)} Call host.Log(\n    .message <- "B",\n  )\n', r.text)
         # deleted on one side and unchanged on the other: deleted
         r = self.merge(ours, MERGE_BASE)
         self.assertTrue(r.clean)
@@ -2984,10 +2991,10 @@ class MergeTests(unittest.TestCase):
         assign_ids(m, random.Random(2))
         base = print_module(m)
         ours = re.sub(r'\) v: i32\)', ") n: i32)", base)
-        ours = sub(sub(ours, "    .a <- v\n", "    .a <- n\n"), "    .b <- v\n", "    .b <- n\n")
+        ours = sub(sub(ours, "    .a <- it.v,\n", "    .a <- it.n,\n"), "    .b <- it.v,\n", "    .b <- it.n,\n")
         r = self.merge(ours, with_call_d(base), base)
         self.assertTrue(r.clean)
-        self.assertIn("  node d = Call Double(\n    .n <- 2\n  )\n", r.text)
+        self.assertIn("  node d = Call Double(\n    .n <- 2,\n  )\n", r.text)
 
     def test_ids_assigned_on_one_side_are_not_a_rename(self):
         from wiret.ids import assign_ids
@@ -2999,22 +3006,22 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(r.text.count("@id("), print_module(m).count("@id("))
 
     def test_layout_never_blocks(self):
-        r = self.merge(sub(MERGE_BASE, "{pos=(100, 0)}", "{pos=(111, 0)}"),
-                       sub(MERGE_BASE, "{pos=(100, 0)}", "{pos=(122, 0)}"))
+        r = self.merge(sub(MERGE_BASE, "~{(100, 0)}", "~{(111, 0)}"),
+                       sub(MERGE_BASE, "~{(100, 0)}", "~{(122, 0)}"))
         self.assertTrue(r.clean)
-        self.assertIn("{pos=(122, 0)}", r.text)
+        self.assertIn("~{(122, 0)}", r.text)
         self.assertEqual(len(r.notices), 1)
-        r = self.merge(sub(MERGE_BASE, "{pos=(100, 0)}", "{pos=(111, 0)}"),
+        r = self.merge(sub(MERGE_BASE, "~{(100, 0)}", "~{(111, 0)}"),
                        sub(MERGE_BASE, '.message <- "a"', '.message <- "A"'))
         self.assertTrue(r.clean)
-        self.assertIn("{pos=(111, 0)}", r.text)
+        self.assertIn("~{(111, 0)}", r.text)
         self.assertIn('"A"', r.text)
 
     def test_box_properties_merge_separately(self):
         r = self.merge(sub(MERGE_BASE, 'title="Group"', 'title="Ours"'),
                        sub(MERGE_BASE, "size=(300, 100)", "size=(320, 100)"))
         self.assertTrue(r.clean)
-        self.assertIn('  box {title="Ours", pos=(0, 0), size=(320, 100)}\n', r.text)
+        self.assertIn('  pres ~{(0, 0), size=(320, 100), title=\"Ours\"} Box()\n', r.text)
 
     def test_notes(self):
         r = self.merge(sub(MERGE_BASE, "  node b = ", '  @note("ours")\n  node b = '),
@@ -3033,10 +3040,10 @@ class MergeTests(unittest.TestCase):
         self.assertNotIn("Says hello.", r.text)
 
     def test_semantic_conflicts_are_reported(self):
-        ours = (MERGE_BASE.replace("  node twice = Add#<i32>(\n    .a <- v\n    .b <- v\n  )\n\n", "")
-                .replace("    .r <- twice\n    .s <- twice\n", "    .r <- 0\n    .s <- 0\n"))
+        ours = (MERGE_BASE.replace("  node twice = Add#<i32>(\n    .a <- it.v,\n    .b <- it.v,\n  )\n\n", "")
+                .replace("    .r <- twice,\n    .s <- twice,\n", "    .r <- 0,\n    .s <- 0,\n"))
         theirs = sub(MERGE_BASE, "  node twice = Add",
-                     "  node half = Div#<i32>(\n    .a <- twice\n    .b <- 2\n  )\n"
+                     "  node half = Div#<i32>(\n    .a <- twice,\n    .b <- 2,\n  )\n"
                      "  node twice = Add")
         r = self.merge(ours, theirs)
         self.assertFalse(r.conflicts)
@@ -3088,7 +3095,7 @@ class MergeTests(unittest.TestCase):
             sh("commit", "-q", "-m", "base")
             sh("checkout", "-q", "-b", "other")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(sub(MERGE_BASE, "    .b <- v\n", "    .b <- 3\n"))
+                f.write(sub(MERGE_BASE, "    .b <- it.v,\n", "    .b <- 3,\n"))
             sh("commit", "-q", "-am", "theirs")
             sh("checkout", "-q", "main")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -3096,7 +3103,7 @@ class MergeTests(unittest.TestCase):
             sh("commit", "-q", "-am", "ours")
             sh("merge", "-q", "--no-edit", "other")
             merged = read(path)
-            self.assertIn("  node twice = Mul#<i32>(\n    .a <- v\n    .b <- 3\n  )\n", merged)
+            self.assertIn("  node twice = Mul#<i32>(\n    .a <- it.v,\n    .b <- 3,\n  )\n", merged)
             # the textconv changes what git diff shows, not what is stored
             shown = sh("diff", "HEAD~1", "HEAD", "--", "g.wiret").stdout
             raw = sh("diff", "--no-textconv", "HEAD~1", "HEAD", "--", "g.wiret").stdout
@@ -3116,16 +3123,16 @@ class DiffTests(unittest.TestCase):
 
     def test_nodes_in_flow_order(self):
         b = sub(MERGE_BASE, '.message <- "b"', '.message <- "B"')
-        b = sub(b, "  exec b\n", '  exec b\n  exec Call host.Log(\n    .message <- "c"\n  )\n')
-        b = sub(b, "    .r <- twice\n    .s <- twice\n", "    .r <- 1\n    .s <- 1\n")
-        b = sub(b, "  node twice = Add#<i32>(\n    .a <- v\n    .b <- v\n  )\n\n", "")
+        b = sub(b, "  exec b\n", '  exec b\n  exec Call host.Log(\n    .message <- "c",\n  )\n')
+        b = sub(b, "    .r <- twice,\n    .s <- twice,\n", "    .r <- 1,\n    .s <- 1,\n")
+        b = sub(b, "  node twice = Add#<i32>(\n    .a <- it.v,\n    .b <- it.v,\n  )\n\n", "")
         self.assertEqual(self.diff(MERGE_BASE, b), """func Double
   ~ node 1: .r: twice.result -> 1; .s: twice.result -> 1
   - node twice = Add
 func Main
   ~ node b: .message: "b" -> "B"; exec then: (none) -> 3
   + node 3 = Call host.Log(
-        .message <- "c"
+        .message <- "c",
       )
 """)
 
@@ -3135,7 +3142,7 @@ func Main
         assign_ids(m, random.Random(9))
         a = print_module(m)
         b = re.sub(r"func Double\((@id\(\"\w+\"\)) v: i32", r"func Twice(\1 n: i32", a)
-        b = b.replace("    .a <- v\n    .b <- v\n", "    .a <- n\n    .b <- n\n")
+        b = sub(b, "    .a <- it.v,\n    .b <- it.v,\n", "    .a <- it.n,\n    .b <- it.n,\n")
         b = re.sub(r"(@id\(\"ext_\w+\"\)\nextern)", r"var count: i32\n\n\1", b)
         out = self.diff(a, b)
         self.assertIn("func Double -> Twice (renamed)\n  ~ param v -> n\n", out)
@@ -3143,7 +3150,7 @@ func Main
 
     def test_metadata_and_layout_are_separate(self):
         b = sub(MERGE_BASE, "Says hello.", "Says hi.")
-        b = sub(b, "{pos=(100, 0)}", "{pos=(150, 0)}")
+        b = sub(b, "~{(100, 0)}", "~{(150, 0)}")
         b = sub(b, "size=(300, 100)", "size=(320, 100)")
         self.assertEqual(self.diff(MERGE_BASE, b), """metadata (does not change behaviour):
   Main.a: - @note("Says hello.")
@@ -3169,7 +3176,7 @@ layout only:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(wiretc.main(["diff", "--raw", pa, pb]), 1)
-            self.assertIn('-    .message <- "a"\n+    .message <- "A"\n', out.getvalue())
+            self.assertIn('-    .message <- "a",\n+    .message <- "A",\n', out.getvalue())
 
 
 class HashTests(unittest.TestCase):
@@ -3205,7 +3212,7 @@ class HashTests(unittest.TestCase):
 func F(x: i32) -> (y: i32) {
   node entry = Entry()
   node ret = Return(
-    .y <- entry.x
+    .y <- entry.x,
   )
 
   exec entry
@@ -3215,12 +3222,12 @@ func F(x: i32) -> (y: i32) {
         rerouted = module("""
 func F(x: i32) -> (y: i32) {
   node bend = Reroute#<i32>(
-    .in <- entry.x
+    .in <- entry.x,
   )
   node entry = Entry()
   node hop = Reroute#<exec>()
   node ret = Return(
-    .y <- bend
+    .y <- bend,
   )
 
   exec entry
@@ -3266,24 +3273,24 @@ func Grid(n: i32) -> (count: i32) {
 
   node entry = Entry()
   node outer = Macro ForRange(
-    .first <- 1
-    .last <- entry.n
+    .first <- 1,
+    .last <- entry.n,
   )
   node inner = Macro ForRange(
-    .first <- 1
-    .last <- outer.index
+    .first <- 1,
+    .last <- outer.index,
   )
   node cur = GetLocal c()
   node inc = Add#<i32>(
-    .a <- cur
-    .b <- 1
+    .a <- cur,
+    .b <- 1,
   )
   node bump = SetLocal c(
-    .value <- inc
+    .value <- inc,
   )
   node total = GetLocal c()
   node ret = Return(
-    .count <- total
+    .count <- total,
   )
 
   exec entry
@@ -3321,13 +3328,13 @@ func F() {
   node entry = Entry()
   node tw = Macro Twice()
   node log1 = Call host.Log(
-    .message <- "one"
+    .message <- "one",
   )
   node log1b = Call host.Log(
-    .message <- "one-b"
+    .message <- "one-b",
   )
   node log2 = Call host.Log(
-    .message <- "two"
+    .message <- "two",
   )
 
   exec entry
@@ -3346,25 +3353,25 @@ func F() {
 func FirstOver(limit: i32) -> (found: i32) {
   node entry = Entry()
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 100
+    .first <- 1,
+    .last <- 100,
   )
   node sq = Mul#<i32>(
-    .a <- loop.index
-    .b <- loop.index
+    .a <- loop.index,
+    .b <- loop.index,
   )
   node over = Gt#<i32>(
-    .a <- sq
-    .b <- entry.limit
+    .a <- sq,
+    .b <- entry.limit,
   )
   node chk = Branch(
-    .cond <- over
+    .cond <- over,
   )
   node hit = Return(
-    .found <- loop.index
+    .found <- loop.index,
   )
   node none = Return(
-    .found <- -1
+    .found <- -1,
   )
 
   exec entry
@@ -3386,14 +3393,14 @@ func F() {
   node entry = Entry()
   node seq = Sequence()
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 2
+    .first <- 1,
+    .last <- 2,
   )
   node log = Call host.Log(
-    .message <- "body"
+    .message <- "body",
   )
   node after = Call host.Log(
-    .message <- "after"
+    .message <- "after",
   )
 
   exec entry
@@ -3412,11 +3419,11 @@ func F() {
 func F(c: bool) -> (r: string) {
   node entry = Entry()
   node br = Branch(
-    .cond <- entry.c
+    .cond <- entry.c,
   )
   node make = Call Make()
   node join = Return(
-    .r <- make
+    .r <- make,
   )
 
   exec entry
@@ -3431,7 +3438,7 @@ func F(c: bool) -> (r: string) {
 func Make() -> (s: string) {
   node entry = Entry()
   node ret = Return(
-    .s <- "made"
+    .s <- "made",
   )
 
   exec entry
@@ -3448,17 +3455,17 @@ func F(c: bool) -> (r: string) {
 
   node entry = Entry()
   node br = Branch(
-    .cond <- entry.c
+    .cond <- entry.c,
   )
   node make = Call Make()
   node keep = SetLocal s(
-    .value <- make
+    .value <- make,
   )
   node none = SetLocal s(
-    .value <- ""
+    .value <- "",
   )
   node join = Return(
-    .r <- GetLocal s()
+    .r <- GetLocal s(),
   )
 
   exec entry
@@ -3475,7 +3482,7 @@ func F(c: bool) -> (r: string) {
 func Make() -> (s: string) {
   node entry = Entry()
   node ret = Return(
-    .s <- "made"
+    .s <- "made",
   )
 
   exec entry
@@ -3496,19 +3503,19 @@ func F() -> (a: i32, b: i32) {
   node entry = Entry()
   node cur = GetVar hp()
   node save = SetLocal first(
-    .value <- cur
+    .value <- cur,
   )
   node dmg = Sub#<i32>(
-    .a <- cur
-    .b <- 3
+    .a <- cur,
+    .b <- 3,
   )
   node hit = SetVar hp(
-    .value <- dmg
+    .value <- dmg,
   )
   node got = GetLocal first()
   node ret = Return(
-    .a <- got
-    .b <- cur
+    .a <- got,
+    .b <- cur,
   )
 
   exec entry
@@ -3534,18 +3541,18 @@ var hp: i32 = 10
 
 func F(c: bool) -> (a: i32) {
   node chk = Branch(
-    .cond <- entry.c
+    .cond <- entry.c,
   )
   node cur = GetVar hp()
   node entry = Entry()
   node r1 = Return(
-    .a <- cur
+    .a <- cur,
   )
   node r2 = Return(
     .a <- Add#<i32>(
-      .a <- cur
-      .b <- 1
-    )
+      .a <- cur,
+      .b <- 1,
+    ),
   )
 
   exec entry
@@ -3563,16 +3570,16 @@ var hp: i32 = 10
 
 func F() -> (a: i32) {
   node bump = SetVar hp(
-    .value <- cur
+    .value <- cur,
   )
   node cur = GetVar hp()
   node entry = Entry()
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node ret = Return(
-    .a <- cur
+    .a <- cur,
   )
 
   exec entry
@@ -3593,14 +3600,14 @@ macro DoOnce(in: exec, reset: exec) -> (out: exec) {
   node entry = Entry()
   node flag = GetState fired()
   node check = Branch(
-    .cond <- flag
+    .cond <- flag,
   )
   node mark = SetState fired(
-    .value <- true
+    .value <- true,
   )
   node fire = Exit out()
   node clear = SetState fired(
-    .value <- false
+    .value <- false,
   )
 
   exec entry.in -> {
@@ -3616,17 +3623,17 @@ macro DoOnce(in: exec, reset: exec) -> (out: exec) {
 func F() {
   node entry = Entry()
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node seq = Sequence()
   node once_a = Macro DoOnce()
   node once_b = Macro DoOnce()
   node log_a = Call host.Log(
-    .message <- "a"
+    .message <- "a",
   )
   node log_b = Call host.Log(
-    .message <- "b"
+    .message <- "b",
   )
 
   exec entry
@@ -3647,22 +3654,22 @@ func F() {
 func Conv(x: f64) -> (i: i32, b: u8, s: string, back: f32) {
   node entry = Entry()
   node i = Convert#<f64, i32>(
-    .value <- entry.x
+    .value <- entry.x,
   )
   node b = Convert#<i32, u8>(
-    .value <- i
+    .value <- i,
   )
   node s = Convert#<f64, string>(
-    .value <- entry.x
+    .value <- entry.x,
   )
   node f = Convert#<f64, f32>(
-    .value <- entry.x
+    .value <- entry.x,
   )
   node ret = Return(
-    .i <- i
-    .b <- b
-    .s <- s
-    .back <- f
+    .i <- i,
+    .b <- b,
+    .s <- s,
+    .back <- f,
   )
 
   exec entry
@@ -3672,25 +3679,25 @@ func Conv(x: f64) -> (i: i32, b: u8, s: string, back: f32) {
 func Name(v: i32) -> (s: string) {
   node entry = Entry()
   node sw = Switch#<i32>#cases<2>(
-    .value <- entry.v
+    .value <- entry.v,
   )
   node one = Return(
-    .s <- "one"
+    .s <- "one",
   )
   node two = Return(
-    .s <- "two"
+    .s <- "two",
   )
   node neg = Lt#<i32>(
-    .a <- entry.v
-    .b <- 0
+    .a <- entry.v,
+    .b <- 0,
   )
   node pick = Select#<string>(
-    .cond <- neg
-    .a <- "negative"
-    .b <- "many"
+    .cond <- neg,
+    .a <- "negative",
+    .b <- "many",
   )
   node other = Return(
-    .s <- pick
+    .s <- pick,
   )
 
   exec entry
@@ -3723,22 +3730,22 @@ class Box {
     node save = SetState last(
       .value <- Select#<i32>(
         .cond <- Lt#<i32>(
-          .a <- entry.i
-          .b <- 0
-        )
-        .a <- -1
+          .a <- entry.i,
+          .b <- 0,
+        ),
+        .a <- -1,
         .b <- ArrayGet#<i32>(
           .array <- GetField Box.items(
-            .obj <- entry.self
-          )
-          .index <- entry.i
-        )
-      )
+            .obj <- entry.self,
+          ),
+          .index <- entry.i,
+        ),
+      ),
     )
     node log = Call host.Log(
       .message <- Convert#<i32, string>(
-        .value <- GetState last()
-      )
+        .value <- GetState last(),
+      ),
     )
 
     exec entry
@@ -3750,46 +3757,46 @@ class Box {
 func Guard(i: i32) -> (r: i32) {
   node entry = Entry()
   node arr = MakeArray#<i32>#count<2>(
-    .item[0] <- 10
-    .item[1] <- 20
+    .item[0] <- 10,
+    .item[1] <- 20,
   )
   node ok = And(
     .a <- Ge#<i32>(
-      .a <- entry.i
-      .b <- 0
-    )
+      .a <- entry.i,
+      .b <- 0,
+    ),
     .b <- Lt#<i32>(
-      .a <- entry.i
+      .a <- entry.i,
       .b <- ArrayLength#<i32>(
-        .array <- arr
-      )
-    )
+        .array <- arr,
+      ),
+    ),
   )
   node ret = Return(
     .r <- Add#<i32>(
-      .a <- 1000
+      .a <- 1000,
       .b <- Select#<i32>(
-        .cond <- ok
+        .cond <- ok,
         .a <- ArrayGet#<i32>(
-          .array <- arr
-          .index <- entry.i
-        )
+          .array <- arr,
+          .index <- entry.i,
+        ),
         .b <- Select#<i32>(
           .cond <- Or(
-            .a <- ok
+            .a <- ok,
             .b <- Eq#<i32>(
               .a <- Div#<i32>(
-                .a <- 1
-                .b <- entry.i
-              )
-              .b <- 0
-            )
-          )
-          .a <- 1
-          .b <- -1
-        )
-      )
-    )
+                .a <- 1,
+                .b <- entry.i,
+              ),
+              .b <- 0,
+            ),
+          ),
+          .a <- 1,
+          .b <- -1,
+        ),
+      ),
+    ),
   )
 
   exec entry
@@ -3800,16 +3807,16 @@ func Main() {
   node entry = Entry()
   node b = New Box()
   node add = ArrayAdd#<i32> Box.items(
-    .obj <- b
-    .item <- 42
+    .obj <- b,
+    .item <- 42,
   )
   node low = Call Box.Pick(
-    .self <- b
-    .i <- -5
+    .self <- b,
+    .i <- -5,
   )
   node high = Call Box.Pick(
-    .self <- b
-    .i <- 0
+    .self <- b,
+    .i <- 0,
   )
 
   exec entry
@@ -3838,13 +3845,13 @@ func F(c: bool) -> (r: i32) {
   node entry = Entry()
   node ret = Return(
     .r <- Select#<i32>(
-      .cond <- entry.c
+      .cond <- entry.c,
       .a <- Div#<i32>(
-        .a <- 1
-        .b <- 0
-      )
-      .b <- 7
-    )
+        .a <- 1,
+        .b <- 0,
+      ),
+      .b <- 7,
+    ),
   )
 
   exec entry
@@ -3884,21 +3891,21 @@ struct Vec2 {
 func Both(v: i32) -> (lo: i32, hi: i32) {
   exec Entry()
   exec Return(
-    .lo <- v
+    .lo <- it.v,
     .hi <- Mul#<i32>(
-      .a <- v
-      .b <- 2
-    )
+      .a <- it.v,
+      .b <- 2,
+    ),
   )
 }
 
 @pure
 func Clamp01(v: f32) -> (result: f32) = Min#<f32>(
   .a <- Max#<f32>(
-    .a <- v
-    .b <- 0.0
-  )
-  .b <- 1.0
+    .a <- it.v,
+    .b <- 0.0,
+  ),
+  .b <- 1.0,
 )
 
 func Main() {
@@ -3908,36 +3915,294 @@ func Main() {
   exec Call host.Log(
     .message <- Format "{n} items, {f} clamped, {ok}, {big}, {name}"(
       .n <- ArrayLength#<i32>(
-        .array <- GetLocal items()
-      )
+        .array <- GetLocal items(),
+      ),
       .f <- Call Clamp01(
-        .v <- 2.5
-      )
+        .v <- 2.5,
+      ),
       .ok <- Lt#<i32>(
-        .a <- 1
-        .b <- 2
-      )
-      .big <- 3000000000u32
-      .name <- "done"
-    )
+        .a <- 1,
+        .b <- 2,
+      ),
+      .big <- 3000000000u32,
+      .name <- "done",
+    ),
   )
   exec Call host.Log(
     .message <- Format "lo {lo}, hi {hi}, x {x}, {{literal}} {lo}"(
       .lo <- Call Both(
-        .v <- 3
-      ).lo
+        .v <- 3,
+      ).lo,
       .hi <- Call Both(
-        .v <- 4
-      ).hi
+        .v <- 4,
+      ).hi,
       .x <- BreakStruct Vec2(
         .obj <- MakeStruct Vec2(
-          .x <- 0.5
-        )
-      ).x
-    )
+          .x <- 0.5,
+        ),
+      ).x,
+    ),
   )
 }
 """
+
+
+class ItAndMetadataTests(unittest.TestCase):
+    """Draft 0.15: commas between inputs, `~{}` metadata blocks, presentation nodes,
+    `@attach`, captured pins with `.` and `as`, `it`, and parameters and results as locals."""
+
+    def test_commas_separate_inputs_and_a_trailing_one_is_optional(self):
+        text = module("""
+func F() {
+  exec Entry()
+  exec Call host.Log(
+    .message <- Call std.string.Concat(
+      .a <- "x",
+      .b <- "y",
+    ),
+  )
+}
+""", macros=False)
+        self.assertEqual(print_module(parse(text)), text)
+        self.assertEqual(print_module(parse(sub(text, '.b <- "y",', '.b <- "y"'))), text)
+        one = sub(text, 'Concat(\n      .a <- "x",\n      .b <- "y",\n    )',
+                  'Concat(.a <- "x", .b <- "y")')
+        self.assertEqual(print_module(parse(one)), text)
+        with self.assertRaises(ParseError) as cm:
+            parse(sub(text, '.a <- "x",', '.a <- "x"'))
+        self.assertIn("separated by commas", cm.exception.msg)
+
+    def test_metadata_block_comes_first_with_its_position_and_sorted_attributes(self):
+        text = module("""
+func F() {
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0), color="#C0392B", label="Say"} Call host.Log(
+    .message <- ~{(-40, 90)} Call std.string.Concat(),
+  )
+}
+""", macros=False)
+        self.assertEqual(print_module(parse(text)), text)
+        # written in another order, the attributes are sorted
+        unsorted = sub(text, 'color="#C0392B", label="Say"', 'label="Say", color="#C0392B"')
+        self.assertEqual(print_module(parse(unsorted)), text)
+        p = parse(text).graph("F").place("1")
+        self.assertEqual((p.x, p.y, p.prop("label").value), (200, 0, "Say"))
+        for bad, hint in (('~{label="x"} Entry()', "starts with its position"),
+                          ("~{pos=(0, 0)} Entry()", "without 'pos='"),
+                          ("Entry{pos=(0, 0)}()", "before its kind")):
+            with self.subTest(bad):
+                with self.assertRaises(ParseError) as cm:
+                    parse(sub(text, "~{(0, 0)} Entry()", bad))
+                self.assertIn(hint, cm.exception.msg)
+
+    def test_presentation_nodes(self):
+        text = module("""
+func F() {
+  @note("why this group")
+  pres ~{(10, 20), color="#2E86C1", size=(300, 200), title="Group"} Box()
+  pres ~{(400, 20)} Note(
+    .message <- "Read me",
+  )
+
+  exec Entry()
+}
+""", macros=False)
+        self.assertEqual(print_module(parse(text)), text)
+        box, note = parse(text).graph("F").boxes
+        self.assertEqual((box.kind, box.title, box.w, box.h), ("Box", "Group", 300, 200))
+        self.assertEqual((note.kind, note.text, note.x), ("Note", "Read me", 400))
+        self.assertEqual(run(text, "F")[1], [])            # they run nothing
+        for bad, hint in (("pres ~{(0, 0)} Box()", "needs its size"),
+                          ("pres ~{(0, 0)} Note()", "needs its text"),
+                          ("pres ~{(0, 0)} Call()", "Box or a Note"),
+                          ('pres ~{(0, 0)} Note(\n    .text <- "x",\n  )', "no input 'text'"),
+                          ('box {title="G", pos=(0, 0), size=(9, 9)}', "pres ~{(x, y)")):
+            with self.subTest(bad):
+                with self.assertRaises(ParseError) as cm:
+                    parse(module(f"\nfunc F() {{\n  {bad}\n\n  exec Entry()\n}}\n",
+                                 macros=False))
+                self.assertIn(hint, cm.exception.msg)
+
+    def test_attach_a_note(self):
+        short = module("""
+@note("on the graph")
+func F() {
+  @note("on Entry")
+  exec Entry()
+}
+""", macros=False)
+        long = (short.replace('@note("on the graph")', '@attach(Note(.message <- "on the graph"))')
+                .replace('@note("on Entry")', '@attach(Note(\n    .message <- "on Entry",\n  ))'))
+        self.assertNotEqual(long, short)
+        self.assertEqual(print_module(parse(long)), short)
+        with self.assertRaises(ParseError) as cm:
+            parse(short.replace('@note("on Entry")', "@attach(Box())"))
+        self.assertIn("only a Note", cm.exception.msg)
+
+    LOOPS = """
+func Grid(rows: i32) -> (n: i32) {
+  exec Entry()
+  exec Macro ForRange(
+    .first <- 1,
+    .last <- it.rows,
+  ).each|.index as row| -> {
+    exec Macro ForRange(
+      .first <- 1,
+      .last <- 2,
+    ).each|.index as col| -> {
+      exec Call host.Log(
+        .message <- Format "{a},{b}"(
+          .a <- it.row,
+          .b <- it.col,
+        ),
+      )
+    }
+  }.done -> {
+    exec Return(
+      .n <- it.rows,
+    )
+  }
+}
+"""
+
+    def test_captured_pins_are_read_through_it_and_may_have_an_alias(self):
+        text = module(self.LOOPS)
+        self.assertEqual(print_module(parse(text)), text)
+        self.assertEqual(run(text, "Grid", 2), ([2], ["1,1", "1,2", "2,1", "2,2"]))
+        g = parse(text).graph("Grid")
+        self.assertEqual(g.node("1").aliases, {"index": "row"})
+        # a pin captured but not read is left out, and so is its alias
+        unused = sub(text, ".each|.index as col| -> {", ".each|.index as col, .done| -> {")
+        self.assertEqual(print_module(parse(unused)), text)
+        # two pins with one name in `it`: one needs an alias
+        with self.assertRaises(ParseError) as cm:
+            parse(sub(text, ".each|.index as col|", ".each|.index as row|"))
+        self.assertIn("give this one an alias, '.index as row_1'", cm.exception.msg)
+        with self.assertRaises(ParseError):
+            parse(sub(sub(text, ".each|.index as col|", ".each|.index|"),
+                      ".each|.index as row|", ".each|.index|"))
+        # with no aliases, the outer loop keeps the pin's name, and the printer gives the
+        # inner one an alias made from it, which it keeps on the node
+        m = parse(text)
+        g = m.graph("Grid")
+        g.node("1").aliases.clear()
+        g.node("1.each.0").aliases.clear()
+        out = print_module(m)
+        self.assertIn(").each|.index| -> {", out)
+        self.assertIn(").each|.index as index_1| -> {", out)
+        self.assertIn(".a <- it.index,\n          .b <- it.index_1,", out)
+        self.assertEqual(g.node("1.each.0").aliases, {"index": "index_1"})
+        self.assertEqual(print_module(parse(out)), out)
+        self.assertEqual(run(out, "Grid", 1)[1], ["1,1", "1,2"])
+
+    def test_a_parameter_s_name_is_taken_in_it(self):
+        text = module("""
+func F(index: i32) {
+  exec Entry()
+  exec Macro ForRange(
+    .first <- 1,
+    .last <- it.index,
+  ).each|.index as index_1| -> {
+    exec Call host.Log(
+      .message <- Convert#<i32, string>(
+        .value <- it.index_1,
+      ),
+    )
+  }
+}
+""")
+        self.assertEqual(print_module(parse(text)), text)
+        self.assertEqual(run(text, "F", 2)[1], ["1", "2"])
+        with self.assertRaises(ParseError):
+            parse(sub(text, "|.index as index_1|", "|.index|"))
+
+    def test_bare_names_are_named_nodes_only(self):
+        text = module(self.LOOPS)
+        for old, new, hint in ((".last <- it.rows,", ".last <- rows,", "read it as 'it.rows'"),
+                               (".a <- it.row,", ".a <- row,", "read it as 'it.row'"),
+                               (".each|.index as row|", ".each|index as row|", "with its dot")):
+            with self.subTest(new):
+                with self.assertRaises(ParseError) as cm:
+                    parse(sub(text, old, new))
+                self.assertIn(hint, cm.exception.msg)
+        with self.assertRaises(ParseError):
+            parse(sub(text, "func Grid(rows: i32) -> (n: i32) {",
+                      "func Grid(rows: i32) -> (n: i32) {\n  node it = GetLocal n()\n"))
+
+    def test_one_exec_output_opens_a_block_for_the_outputs_it_captures(self):
+        text = module("""
+func F() {
+  exec Entry()
+  exec Call Twice(
+    .x <- 21,
+  )|.y| -> {
+    exec Call host.Log(
+      .message <- Convert#<i32, string>(
+        .value <- it.y,
+      ),
+    )
+    exec Call host.Log(
+      .message <- "done",
+    )
+  }
+}
+
+func Twice(x: i32) -> (y: i32) = Mul#<i32>(
+  .a <- it.x,
+  .b <- 2,
+)
+""", macros=False)
+        self.assertEqual(print_module(parse(text)), text)
+        self.assertEqual(run(text, "F")[1], ["42", "done"])
+        g = parse(text).graph("F")
+        self.assertEqual(g.node("1.then.0").binding("message").value.node, "1.then.0.message")
+        # nothing read after it: no block
+        flat = print_module(parse(sub(text, ".value <- it.y,", ".value <- 7,")))
+        self.assertIn("  exec Call Twice(\n    .x <- 21,\n  )\n  exec Call host.Log(", flat)
+
+    def test_parameters_and_results_are_locals(self):
+        text = module("""
+func F(x: i32) -> (first: i32, now: i32, y: i32) {
+  exec Entry()
+  exec SetLocal x(
+    .value <- Add#<i32>(
+      .a <- GetLocal x(),
+      .b <- 1,
+    ),
+  )
+  exec SetLocal y(
+    .value <- 7,
+  )
+  exec SetLocal now(
+    .value <- 9,
+  )
+  exec Return(
+    .first <- it.x,
+    .now <- GetLocal x(),
+  )
+}
+""", macros=False)
+        self.assertEqual(print_module(parse(text)), text)
+        self.assertEqual(codes(text), [])
+        # it.x is the value passed in, x the local; y was never bound on Return, so it is
+        # the local's last value, and `.now <- ...` overrides what `now` was set to
+        self.assertEqual(run(text, "F", 5)[0], [5, 6, 7])
+        with self.assertRaises(ParseError) as cm:
+            parse(sub(text, "  exec Entry()\n", "  local x: i32\n\n  exec Entry()\n"))
+        self.assertIn("already a local", cm.exception.msg)
+        with self.assertRaises(ParseError) as cm:
+            parse(sub(text, ".first <- it.x,", ".first <- x,"))
+        self.assertIn("GetLocal x()", cm.exception.msg)
+        # renaming the parameter renames its local's nodes too
+        from wiret.ids import assign_ids, elements
+        from wiret.rename import rename
+        m = parse(text)
+        assign_ids(m, random.Random(4))
+        rename(m, next(e.id for e in elements(m) if e.kind == "param" and e.name == "x"), "v")
+        out = print_module(m)
+        self.assertIn("exec SetLocal v(", out)
+        self.assertIn(".first <- it.v,", out)
+        self.assertEqual(run(out, "F", 5)[0], [5, 6, 7])
 
 
 class ReadabilityTests(unittest.TestCase):
@@ -3963,13 +4228,13 @@ class ReadabilityTests(unittest.TestCase):
                          PinRef("1.message.f", "result"))
         self.assertEqual(f.kind, "Call")
         # `.lo` can be left out of the text only when the node has one data output
-        bad = self.text().replace("      ).lo\n", "      )\n")
+        bad = self.text().replace("      ).lo,\n", "      ),\n")
         with self.assertRaises(ParseError) as cm:
             parse(bad)
         self.assertIn("several outputs (lo, hi)", cm.exception.msg)
         self.assertIn("'Call(...).lo'", cm.exception.msg)
         # written out, `.result` reads the same and is printed the short way
-        long = self.text().replace("        .v <- 2.5\n      )", "        .v <- 2.5\n      ).result")
+        long = self.text().replace("        .v <- 2.5,\n      )", "        .v <- 2.5,\n      ).result")
         self.assertNotEqual(long, self.text())
         self.assertEqual(print_module(parse(long)), self.text())
 
@@ -3986,26 +4251,26 @@ func F(n: i32) -> (r: i32, x: f32, y: f32) {
   node cur = GetLocal acc()
   node parts = BreakStruct Vec2(
     .obj <- MakeStruct Vec2(
-      .x <- 1.5
-    )
+      .x <- 1.5,
+    ),
   )
 
   exec Entry()
   exec Macro std.flow.ForRange(
-    .first <- 1
-    .last <- n
-  ).each|index| -> {
+    .first <- 1,
+    .last <- it.n,
+  ).each|.index| -> {
     exec SetLocal acc(
       .value <- Add#<i32>(
-        .a <- cur
-        .b <- index
-      )
+        .a <- cur,
+        .b <- it.index,
+      ),
     )
   }.done -> {
     exec Return(
-      .r <- cur
-      .x <- parts.x
-      .y <- parts.y
+      .r <- cur,
+      .x <- parts.x,
+      .y <- parts.y,
     )
   }
 }
@@ -4015,16 +4280,21 @@ func F(n: i32) -> (r: i32, x: f32, y: f32) {
         g = parse(text).graph("F")
         self.assertEqual(g.node("1.done.0").binding("r").value, PinRef("cur", "value"))
         # written out, the one output reads the same and is printed the short way
-        self.assertEqual(print_module(parse(text.replace("      .r <- cur\n",
-                                                         "      .r <- cur.value\n"))), text)
+        self.assertEqual(print_module(parse(sub(text, "      .r <- cur,\n",
+                                                "      .r <- cur.value,\n"))), text)
         # several outputs: the one read must be named
         with self.assertRaises(ParseError) as cm:
-            parse(text.replace("      .x <- parts.x\n", "      .x <- parts\n"))
+            parse(sub(text, "      .x <- parts.x,\n", "      .x <- parts,\n"))
         self.assertIn("'parts' has several outputs (x, y)", cm.exception.msg)
         self.assertIn("'parts.x'", cm.exception.msg)
         # a name that is no node or parameter is kept as written and reported
-        gone = print_module(parse(text.replace("      .r <- cur\n", "      .r <- old\n")))
-        self.assertIn("      .r <- old\n", gone)
+        gone = print_module(parse(sub(text, "      .r <- cur,\n", "      .r <- old,\n")))
+        self.assertIn("      .r <- old,\n", gone)
+        # so is `it.name` that no block captures and no parameter has
+        gone = print_module(parse(sub(text, "      .r <- cur,\n", "      .r <- it.old,\n")))
+        self.assertIn("      .r <- it.old,\n", gone)
+        self.assertIn("E0101", [d.code for d in check(parse(gone))])
+        gone = print_module(parse(sub(text, "      .r <- cur,\n", "      .r <- old,\n")))
         self.assertEqual(print_module(parse(gone)), gone)
         found = [d for d in check(parse(gone)) if d.code == "E0101"]
         self.assertEqual([(d.node, d.pin) for d in found], [("1.done.0", "r")])
@@ -4044,7 +4314,7 @@ func F() -> (s: string) = Format "TEMPLATE"(
                 self.assertIn("E0501", [c for c, _ in found])
         found = errors("""
 func F(xs: array#<i32>) -> (s: string) = Format "{xs}"(
-  .xs <- xs,
+  .xs <- it.xs,
 )
 """)
         self.assertTrue(any(c == "E0110" and "'xs' is array#<i32>" in m for c, m in found), found)
@@ -4053,7 +4323,7 @@ func F(xs: array#<i32>) -> (s: string) = Format "{xs}"(
 func F() -> (s: string) {
   node entry = Entry()
   node ret = Return(
-    .s <- Format "[{gap}] {{x}}"()
+    .s <- Format "[{gap}] {{x}}"(),
   )
 
   exec entry
@@ -4070,14 +4340,14 @@ func F(c: bool) -> (s: string) {
   node ret = Return(
     .s <- Format "got {v}!"(
       .v <- Select#<i32>(
-        .cond <- entry.c
+        .cond <- entry.c,
         .a <- Div#<i32>(
-          .a <- 1
-          .b <- 0
-        )
-        .b <- -1
-      )
-    )
+          .a <- 1,
+          .b <- 0,
+        ),
+        .b <- -1,
+      ),
+    ),
   )
 
   exec entry
@@ -4098,8 +4368,8 @@ func F(c: bool) -> (s: string) {
         g.places.append(Place("1", 300, 0))
         out = print_module(m)
         self.assertIn("@pure\nfunc Clamp01(v: f32) -> (result: f32) {\n  exec Entry()\n"
-                      "  exec Return{pos=(300, 0)}(\n", out)
-        self.assertIn("      .a <- v\n", out)
+                      "  exec ~{(300, 0)} Return(\n", out)
+        self.assertIn("      .a <- it.v,\n", out)
         g.places.clear()
         self.assertEqual(print_module(m), text)
         for head in ("macro M() -> (r: i32) = 1", "func F() -> (a: i32, b: i32) = 1",
@@ -4120,7 +4390,7 @@ func Main() {
   node entry = Entry()
   node get = GetLocal n()
   node say = Call host.Log(
-    .message <- Format "n is {n}"()
+    .message <- Format "n is {n}"(),
   )
 
   exec entry
@@ -4153,33 +4423,33 @@ func Nest() -> (n: i32) {
 
   node add = SetLocal count(
     .value <- Add#<i32>(
-      .a <- GetLocal count()
-      .b <- 1
-    )
+      .a <- GetLocal count(),
+      .b <- 1,
+    ),
   )
   node chk = Branch(
     .cond <- And(
       .a <- Eq#<i32>(
-        .a <- outer.index
-        .b <- 2
-      )
+        .a <- outer.index,
+        .b <- 2,
+      ),
       .b <- Eq#<i32>(
-        .a <- inner.index
-        .b <- 2
-      )
-    )
+        .a <- inner.index,
+        .b <- 2,
+      ),
+    ),
   )
   node entry = Entry()
   node inner = Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node outer = Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node ret = Return(
-    .n <- GetLocal count()
+    .n <- GetLocal count(),
   )
   node seq = Sequence#count<2>()
 
@@ -4201,11 +4471,11 @@ func Nest() -> (n: i32) {
 func Never() -> (n: i32) {
   node entry = Entry()
   node loop = Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node ret = Return(
-    .n <- 7
+    .n <- 7,
   )
 
   exec entry
@@ -4223,23 +4493,23 @@ func SumUntil(stop: i32) -> (total: i32) {
 
   node add = SetLocal acc(
     .value <- Add#<i32>(
-      .a <- GetLocal acc()
-      .b <- loop.index
-    )
+      .a <- GetLocal acc(),
+      .b <- loop.index,
+    ),
   )
   node chk = Branch(
     .cond <- Eq#<i32>(
-      .a <- loop.index
-      .b <- entry.stop
-    )
+      .a <- loop.index,
+      .b <- entry.stop,
+    ),
   )
   node entry = Entry()
   node loop = Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 10
+    .first <- 1,
+    .last <- 10,
   )
   node ret = Return(
-    .total <- GetLocal acc()
+    .total <- GetLocal acc(),
   )
 
   exec entry
@@ -4323,8 +4593,8 @@ class Box {
     node entry = Entry()
     node ret = Return(
       .size <- GetField Box.state(
-        .obj <- entry.self
-      )
+        .obj <- entry.self,
+      ),
     )
 
     exec entry
@@ -4336,33 +4606,33 @@ func Main(node: i32) -> (size: i32) {
   local flow: i32
   local state: Mode
 
-  box {title="Group", pos=(0, 0), size=(400, 100)}
+  pres ~{(0, 0), size=(400, 100), title="Group"} Box()
 
   node Mode = Branch(
     .cond <- Eq#<Mode>(
-      .a <- GetLocal state()
-      .b <- Mode::Idle
-    )
+      .a <- GetLocal state(),
+      .b <- Mode::Idle,
+    ),
   )
-  node at = SetLocal flow{pos=(100, 0)}(
-    .value <- entry.node
+  node at = ~{(100, 0)} SetLocal flow(
+    .value <- entry.node,
   )
-  node box = SetLocal state{pos=(200, 0)}(
-    .value <- Mode::Idle
+  node box = ~{(200, 0)} SetLocal state(
+    .value <- Mode::Idle,
   )
-  node entry = Entry{pos=(0, 0)}()
+  node entry = ~{(0, 0)} Entry()
   node local = Call host.Log(
     .message <- Format "{size} {flow}"(
       .size <- GetField layout.size(
         .obj <- MakeStruct layout(
-          .size <- 5
-        )
-      )
-      .flow <- GetLocal flow()
-    )
+          .size <- 5,
+        ),
+      ),
+      .flow <- GetLocal flow(),
+    ),
   )
-  node size = Return{pos=(300, 0)}(
-    .size <- GetLocal flow()
+  node size = ~{(300, 0)} Return(
+    .size <- GetLocal flow(),
   )
 
   exec entry
@@ -4417,7 +4687,7 @@ class ContextualNameTests(unittest.TestCase):
         self.assertEqual(kw("  exec box"), ["exec"])
         self.assertEqual(kw("  goto node"), ["goto"])
         self.assertEqual(kw("  !exec Entry()"), ["exec"])
-        self.assertEqual(kw('  box {title="x"}'), ["box"])
+        self.assertEqual(kw('  pres ~{(0, 0), size=(9, 9), title="x"} Box()'), ["pres"])
         self.assertEqual(kw("    .box <- exec"), [])
 
 
@@ -4427,7 +4697,7 @@ class SaturationTests(unittest.TestCase):
     def test_narrow_types_saturate(self):
         types = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64"]
         results = ", ".join(f"{t}_: {t}" for t in types)
-        binds = "".join(f"    .{t}_ <- Convert#<f64, {t}>(\n      .value <- x\n    )\n"
+        binds = "".join(f"    .{t}_ <- Convert#<f64, {t}>(\n      .value <- it.x,\n    ),\n"
                         for t in types)
         text = module(f"""
 @pure
@@ -4489,7 +4759,7 @@ class Box {
   func Grow(self, by: i32) -> (size: i32) {
     node entry = Entry()
     node ret = Return(
-      .size <- entry.by
+      .size <- entry.by,
     )
 
     exec entry
@@ -4499,7 +4769,7 @@ class Box {
   func Shrink(self, by: i32) -> (size: i32) {
     node entry = Entry()
     node ret = Return(
-      .size <- entry.by
+      .size <- entry.by,
     )
 
     exec entry
@@ -4510,7 +4780,7 @@ class Box {
 func Priv(x: i32) -> (y: i32) {
   node entry = Entry()
   node ret = Return(
-    .y <- entry.x
+    .y <- entry.x,
   )
 
   exec entry
@@ -4520,11 +4790,11 @@ func Priv(x: i32) -> (y: i32) {
 @export
 func Pub(x: i32) -> (y: i32) {
   node call = Call Priv(
-    .x <- entry.x
+    .x <- entry.x,
   )
   node entry = Entry()
   node ret = Return(
-    .y <- call
+    .y <- call,
   )
 
   exec entry
@@ -4647,7 +4917,7 @@ class SpecExampleRoundTrip(unittest.TestCase):
     def test_section_2_6_has_no_alignment_padding(self):
         for line in self.example().splitlines():
             with self.subTest(line=line):
-                self.assertNotRegex(line.strip(), r"\S  +(=|at|<-|->) ")
+                self.assertNotRegex(line.strip(), r"\S  +(=|at|.<-| ->) ")
 
 
 class ArithmeticEdgeCases(unittest.TestCase):
@@ -4655,11 +4925,11 @@ class ArithmeticEdgeCases(unittest.TestCase):
 func AddU8(a: u8, b: u8) -> (r: u8) {
   node entry = Entry()
   node s = Add#<u8>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node ret = Return(
-    .r <- s
+    .r <- s,
   )
 
   exec entry
@@ -4669,16 +4939,16 @@ func AddU8(a: u8, b: u8) -> (r: u8) {
 func Div(a: i32, b: i32) -> (q: i32, r: i32) {
   node entry = Entry()
   node q = Div#<i32>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node r = Rem#<i32>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node ret = Return(
-    .q <- q
-    .r <- r
+    .q <- q,
+    .r <- r,
   )
 
   exec entry
@@ -4688,20 +4958,20 @@ func Div(a: i32, b: i32) -> (q: i32, r: i32) {
 func MinMax(a: i32, b: i32) -> (lo: i32, hi: i32, abs: i32) {
   node entry = Entry()
   node lo = Min#<i32>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node hi = Max#<i32>(
-    .a <- entry.a
-    .b <- entry.b
+    .a <- entry.a,
+    .b <- entry.b,
   )
   node ab = Abs#<i32>(
-    .value <- entry.a
+    .value <- entry.a,
   )
   node ret = Return(
-    .lo <- lo
-    .hi <- hi
-    .abs <- ab
+    .lo <- lo,
+    .hi <- hi,
+    .abs <- ab,
   )
 
   exec entry
@@ -4711,11 +4981,11 @@ func MinMax(a: i32, b: i32) -> (lo: i32, hi: i32, abs: i32) {
 func Shift(a: i32, n: i32) -> (r: i32) {
   node entry = Entry()
   node s = Shl#<i32>(
-    .a <- entry.a
-    .b <- entry.n
+    .a <- entry.a,
+    .b <- entry.n,
   )
   node ret = Return(
-    .r <- s
+    .r <- s,
   )
 
   exec entry
@@ -4766,39 +5036,39 @@ func Main(at: i32) -> (r: i32) {
   exec Entry()
   exec SetLocal nums(
     .value <- MakeArray#<i32>#count<3>(
-      .item[0] <- 10
-      .item[1] <- 20
-      .item[2] <- 5
-    )
+      .item[0] <- 10,
+      .item[1] <- 20,
+      .item[2] <- 5,
+    ),
   )
   exec ArrayAdd#<i32> nums(
-    .item <- 30
+    .item <- 30,
   )
   exec ArraySet#<i32> nums(
-    .index <- at
-    .item <- 7
+    .index <- it.at,
+    .item <- 7,
   )
   exec Macro std.flow.ForEach#<i32>(
-    .array <- GetLocal nums()
-  ).each|item| -> {
+    .array <- GetLocal nums(),
+  ).each|.item| -> {
     exec SetLocal total(
       .value <- Add#<i32>(
-        .a <- GetLocal total()
-        .b <- item
-      )
+        .a <- GetLocal total(),
+        .b <- it.item,
+      ),
     )
   }.done
   exec ArrayAdd#<string> names(
-    .item <- "Ada"
+    .item <- "Ada",
   )
   exec Call host.Log(
     .message <- ArrayGet#<string>(
-      .array <- GetVar names()
-      .index <- 0
-    )
+      .array <- GetVar names(),
+      .index <- 0,
+    ),
   )
   exec Return(
-    .r <- GetLocal total()
+    .r <- GetLocal total(),
   )
 }
 """
@@ -4836,22 +5106,22 @@ class DiagnosticTests(unittest.TestCase):
 
     CASES = {
         "E0101": "exec Entry()\n  goto nowhere",
-        "E0102": "local x: i32\n  local x: i32\n\n  exec Entry()\n  exec Return(\n    .y <- 1\n  )",
-        "E0103": "exec Entry()\n  exec Return(\n    .bogus <- 1\n  )",
-        "E0110": "exec Entry()\n  exec Return(\n    .y <- \"text\"\n  )",
-        "E0111": "exec Entry()\n  exec Return(\n    .y <- 1\n    .y <- 2\n  )",
-        "E0120": "exec Entry()\n  exec Return(\n    .in <- 1\n    .y <- 2\n  )",
-        "E0121": "node r = Return(\n    .y <- 1\n  )\n\n  exec Entry().then -> {\n    exec r\n"
+        "E0102": "local x: i32\n  local x: i32\n\n  exec Entry()\n  exec Return(\n    .y <- 1,\n  )",
+        "E0103": "exec Entry()\n  exec Return(\n    .bogus <- 1,\n  )",
+        "E0110": "exec Entry()\n  exec Return(\n    .y <- \"text\",\n  )",
+        "E0111": "exec Entry()\n  exec Return(\n    .y <- 1,\n    .y <- 2,\n  )",
+        "E0120": "exec Entry()\n  exec Return(\n    .in <- 1,\n    .y <- 2,\n  )",
+        "E0121": "node r = Return(\n    .y <- 1,\n  )\n\n  exec Entry().then -> {\n    exec r\n"
                  "  }.then -> {\n    goto r\n  }",
-        "E0130": "exec Entry()\n  exec ArrayClear#<i32>()\n  exec Return(\n    .y <- 1\n  )",
-        "E0301": "node a = Add#<i32>(\n    .a <- b\n    .b <- 1\n  )\n"
-                 "  node b = Add#<i32>(\n    .a <- a\n    .b <- 1\n  )\n\n"
-                 "  exec Entry()\n  exec Return(\n    .y <- a\n  )",
-        "E0501": "exec Entry()\n  exec Frobnicate()\n  exec Return(\n    .y <- 1\n  )",
-        "E0502": "exec Entry()\n  exec Return(\n    .y <- Add(\n      .a <- 1\n      .b <- 2\n"
-                 "    )\n  )",
+        "E0130": "exec Entry()\n  exec ArrayClear#<i32>()\n  exec Return(\n    .y <- 1,\n  )",
+        "E0301": "node a = Add#<i32>(\n    .a <- b,\n    .b <- 1,\n  )\n"
+                 "  node b = Add#<i32>(\n    .a <- a,\n    .b <- 1,\n  )\n\n"
+                 "  exec Entry()\n  exec Return(\n    .y <- a,\n  )",
+        "E0501": "exec Entry()\n  exec Frobnicate()\n  exec Return(\n    .y <- 1,\n  )",
+        "E0502": "exec Entry()\n  exec Return(\n    .y <- Add(\n      .a <- 1,\n      .b <- 2,\n"
+                 "    ),\n  )",
         "W0201": "exec Entry()\n  exec Return()",
-        "W0301": "exec Entry()\n  exec Return(\n    .y <- 1\n  )\n\n  !exec Return(\n    .y <- 2\n  )",
+        "W0301": "exec Entry()\n  exec Return(\n    .y <- 1,\n  )\n\n  !exec Return(\n    .y <- 2,\n  )",
         "W0302": "exec Entry()",
     }
 
@@ -4876,10 +5146,10 @@ var g: i32 = 0
 func P() -> (y: i32) {
   exec Entry()
   exec SetVar g(
-    .value <- 1
+    .value <- 1,
   )
   exec Return(
-    .y <- 1
+    .y <- 1,
   )
 }
 """
@@ -4888,7 +5158,7 @@ func P() -> (y: i32) {
 func P() -> (y: i32) {
   exec Entry()
   exec Return(
-    .y <- GetVar g()
+    .y <- GetVar g(),
   )
 }
 """
@@ -4931,7 +5201,7 @@ func F() {
         text = module("""
 func F() {
   @note("the group")
-  box {title="G", pos=(0, 0), size=(10, 10)}
+  pres ~{(0, 0), size=(10, 10), title="G"} Box()
 
   exec Entry()
 }
@@ -4955,17 +5225,17 @@ func F() {
 SAFE_DIV = """
 func SafeDiv(a: i32, b: i32) -> (q: i32) {
   node bad = Call host.Log(
-    .message <- t.message
+    .message <- t.message,
   )
   node entry = Entry()
   node fail = Return(
-    .q <- t.code
+    .q <- t.code,
   )
   node ok = Return(
     .q <- Div#<i32>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
   )
   node t = Try()
 
@@ -4996,24 +5266,24 @@ class FaultTests(unittest.TestCase):
 func Check(x: i32) -> (r: i32) {
   node entry = Entry()
   node after = Call host.Log(
-    .message <- "after"
+    .message <- "after",
   )
   node big = Gt#<i32>(
-    .a <- entry.x
-    .b <- 10
+    .a <- entry.x,
+    .b <- 10,
   )
   node boom = Throw(
-    .message <- "too big"
-    .code <- 42
+    .message <- "too big",
+    .code <- 42,
   )
   node chk = Branch(
-    .cond <- big
+    .cond <- big,
   )
   node logit = Call host.Log(
-    .message <- t.message
+    .message <- t.message,
   )
   node ret = Return(
-    .r <- t.code
+    .r <- t.code,
   )
   node t = Try()
 
@@ -5048,8 +5318,8 @@ func Check(x: i32) -> (r: i32) {
 func Fail() {
   node entry = Entry()
   node boom = Throw(
-    .message <- "no"
-    .code <- 7
+    .message <- "no",
+    .code <- 7,
   )
 
   exec entry
@@ -5067,14 +5337,14 @@ func Fail() {
 func Inner(x: i32) -> (r: i32) {
   node entry = Entry()
   node div = Div#<i32>(
-    .a <- 1
-    .b <- entry.x
+    .a <- 1,
+    .b <- entry.x,
   )
   node log = Call host.Log(
-    .message <- "inner done"
+    .message <- "inner done",
   )
   node ret = Return(
-    .r <- div
+    .r <- div,
   )
   node seq = Sequence()
 
@@ -5088,13 +5358,13 @@ func Inner(x: i32) -> (r: i32) {
 func Outer(x: i32) -> (r: i32) {
   node entry = Entry()
   node call = Call Inner(
-    .x <- entry.x
+    .x <- entry.x,
   )
   node caught = Return(
-    .r <- t.code
+    .r <- t.code,
   )
   node ok = Return(
-    .r <- call
+    .r <- call,
   )
   node t = Try()
 
@@ -5117,30 +5387,30 @@ func F() -> (n: i32) {
 
   node entry = Entry()
   node boom = Throw(
-    .message <- "stop"
+    .message <- "stop",
   )
   node bump = SetLocal c(
-    .value <- inc
+    .value <- inc,
   )
   node chk = Branch(
-    .cond <- two
+    .cond <- two,
   )
   node cur = GetLocal c()
   node inc = Add#<i32>(
-    .a <- cur
-    .b <- 1
+    .a <- cur,
+    .b <- 1,
   )
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 5
+    .first <- 1,
+    .last <- 5,
   )
   node ret = Return(
-    .n <- cur
+    .n <- cur,
   )
   node t = Try()
   node two = Eq#<i32>(
-    .a <- loop.index
-    .b <- 2
+    .a <- loop.index,
+    .b <- 2,
   )
 
   exec entry
@@ -5170,33 +5440,33 @@ func F() -> (n: i32) {
 
   node entry = Entry()
   node boom = Throw(
-    .message <- "odd"
+    .message <- "odd",
   )
   node bump = SetLocal c(
-    .value <- inc
+    .value <- inc,
   )
   node chk = Branch(
-    .cond <- odd
+    .cond <- odd,
   )
   node cur = GetLocal c()
   node done = Return(
-    .n <- cur
+    .n <- cur,
   )
   node inc = Add#<i32>(
-    .a <- cur
-    .b <- 1
+    .a <- cur,
+    .b <- 1,
   )
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 5
+    .first <- 1,
+    .last <- 5,
   )
   node odd = Eq#<i32>(
-    .a <- rem
-    .b <- 1
+    .a <- rem,
+    .b <- 1,
   )
   node rem = Rem#<i32>(
-    .a <- loop.index
-    .b <- 2
+    .a <- loop.index,
+    .b <- 2,
   )
   node t = Try()
 
@@ -5223,17 +5493,17 @@ func F() -> (n: i32) {
 func F() -> (msg: string) {
   node entry = Entry()
   node again = Throw(
-    .message <- inner.message
-    .code <- 2
+    .message <- inner.message,
+    .code <- 2,
   )
   node boom = Throw(
-    .message <- "first"
-    .code <- 1
+    .message <- "first",
+    .code <- 1,
   )
   node inner = Try()
   node outer = Try()
   node ret = Return(
-    .msg <- outer.message
+    .msg <- outer.message,
   )
 
   exec entry
@@ -5272,17 +5542,17 @@ func Spin() {
 func F(x: i32) -> (r: i32) {
   node entry = Entry()
   node boom = Throw(
-    .message <- "negative"
+    .message <- "negative",
   )
   node chk = Branch(
-    .cond <- neg
+    .cond <- neg,
   )
   node neg = Lt#<i32>(
-    .a <- entry.x
-    .b <- 0
+    .a <- entry.x,
+    .b <- 0,
   )
   node ret = Return(
-    .r <- entry.x
+    .r <- entry.x,
   )
 
   exec entry
@@ -5301,10 +5571,10 @@ func F(x: i32) -> (r: i32) {
 func F(x: bool) {
   node entry = Entry()
   node chk = Branch(
-    .cond <- entry.x
+    .cond <- entry.x,
   )
   node log = Call host.Log(
-    .message <- "shared"
+    .message <- "shared",
   )
   node t = Try()
 
@@ -5324,7 +5594,7 @@ func F(x: bool) {
 func F() {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "again"
+    .message <- "again",
   )
   node t = Try()
 
@@ -5355,18 +5625,18 @@ macro Guard(in: exec) -> (each: exec) {
 func F() {
   node entry = Entry()
   node a = Call host.Log(
-    .message <- "a"
+    .message <- "a",
   )
   node b = Call host.Log(
-    .message <- "b"
+    .message <- "b",
   )
   node chk = Branch()
   node join = Call host.Log(
-    .message <- "join"
+    .message <- "join",
   )
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 2
+    .first <- 1,
+    .last <- 2,
   )
   node t = Try()
 
@@ -5426,13 +5696,13 @@ func F() {
 FIBERS = """
 event Beep(gap: f64) {
   node a = Call host.Log(
-    .message <- "before"
+    .message <- "before",
   )
   node b = Call host.Log(
-    .message <- "after"
+    .message <- "after",
   )
   node d = Delay(
-    .seconds <- entry.gap
+    .seconds <- entry.gap,
   )
   node entry = Entry()
 
@@ -5445,10 +5715,10 @@ event Beep(gap: f64) {
 event Listen(s: std.Signal, name: string) {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- entry.name
+    .message <- entry.name,
   )
   node w = Await(
-    .signal <- entry.s
+    .signal <- entry.s,
   )
 
   exec entry
@@ -5458,10 +5728,10 @@ event Listen(s: std.Signal, name: string) {
 
 event Steps() {
   node a = Call host.Log(
-    .message <- "step 1"
+    .message <- "step 1",
   )
   node b = Call host.Log(
-    .message <- "step 2"
+    .message <- "step 2",
   )
   node entry = Entry()
   node y = Yield()
@@ -5538,11 +5808,11 @@ class FiberTests(unittest.TestCase):
 @latent
 func Wait(seconds: f64) -> (waited: f64) {
   node d = Delay(
-    .seconds <- entry.seconds
+    .seconds <- entry.seconds,
   )
   node entry = Entry()
   node ret = Return(
-    .waited <- entry.seconds
+    .waited <- entry.seconds,
   )
 
   exec entry
@@ -5553,17 +5823,17 @@ func Wait(seconds: f64) -> (waited: f64) {
 event Count(n: i32) {
   node entry = Entry()
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- entry.n
+    .first <- 1,
+    .last <- entry.n,
   )
   node msg = Convert#<i32, string>(
-    .value <- loop.index
+    .value <- loop.index,
   )
   node say = Call host.Log(
-    .message <- msg
+    .message <- msg,
   )
   node w = Call Wait(
-    .seconds <- 1.0
+    .seconds <- 1.0,
   )
 
   exec entry
@@ -5587,8 +5857,8 @@ event Count(n: i32) {
         text = module("""
 event Bad() {
   node boom = Throw(
-    .message <- "bad"
-    .code <- 9
+    .message <- "bad",
+    .code <- 9,
   )
   node entry = Entry()
   node y = Yield()
@@ -5613,7 +5883,7 @@ event Bad() {
 event E() {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- t.message
+    .message <- t.message,
   )
   node t = Try()
   node w = Await()
@@ -5636,7 +5906,7 @@ var bell: std.Signal
 event Ring() {
   node entry = Entry()
   node fire = Call std.signal.Fire(
-    .signal <- get
+    .signal <- get,
   )
   node get = GetVar bell()
 
@@ -5646,15 +5916,15 @@ event Ring() {
 
 event Wait() {
   node aw = Await(
-    .signal <- mk
+    .signal <- mk,
   )
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "rang"
+    .message <- "rang",
   )
   node mk = Call std.signal.New()
   node keep = SetVar bell(
-    .value <- mk
+    .value <- mk,
   )
 
   exec entry
@@ -5735,7 +6005,7 @@ func ExpandsLatent() {
 
 func Sleeper() {
   node d = Delay(
-    .seconds <- 1.0
+    .seconds <- 1.0,
   )
   node entry = Entry()
 
@@ -5746,7 +6016,7 @@ func Sleeper() {
 @latent
 func Waits() {
   node d = Delay(
-    .seconds <- 1.0
+    .seconds <- 1.0,
   )
   node entry = Entry()
 
@@ -5779,7 +6049,7 @@ func B() -> (x: i32) {
   node d = Yield()
   node entry = Entry()
   node ret = Return(
-    .x <- 1
+    .x <- 1,
   )
 
   exec entry
@@ -5849,7 +6119,7 @@ class Boss : Player {
   func Describe(self) -> (text: string) {
     node entry = Entry()
     node ret = Return(
-      .text <- "boss"
+      .text <- "boss",
     )
 
     exec entry
@@ -5864,7 +6134,7 @@ class Player {
   func Describe(self) -> (text: string) {
     node entry = Entry()
     node ret = Return(
-      .text <- "player"
+      .text <- "player",
     )
 
     exec entry
@@ -5876,29 +6146,29 @@ class Player {
 
     node chk = Branch(
       .cond <- Le#<i32>(
-        .a <- hp
-        .b <- 0
-      )
+        .a <- hp,
+        .b <- 0,
+      ),
     )
     node entry = Entry()
     node hp = GetLocal new_hp()
     node ret_alive = Return(
-      .died <- false
+      .died <- false,
     )
     node ret_dead = Return(
-      .died <- true
+      .died <- true,
     )
     node set_new = SetLocal new_hp(
       .value <- Sub#<i32>(
         .a <- GetField Player.health(
-          .obj <- entry.self
-        )
-        .b <- entry.amount
-      )
+          .obj <- entry.self,
+        ),
+        .b <- entry.amount,
+      ),
     )
     node store = SetField Player.health(
-      .obj <- entry.self
-      .value <- hp
+      .obj <- entry.self,
+      .value <- hp,
     )
 
     exec entry
@@ -5918,17 +6188,17 @@ func Make(boss: bool) -> (p: Player) {
   node b = New Boss()
   node entry = Entry()
   node pick = Branch(
-    .cond <- entry.boss
+    .cond <- entry.boss,
   )
   node pl = New Player()
   node ret = Return(
-    .p <- GetLocal who()
+    .p <- GetLocal who(),
   )
   node set_b = SetLocal who(
-    .value <- b
+    .value <- b,
   )
   node set_p = SetLocal who(
-    .value <- pl
+    .value <- pl,
   )
 
   exec entry
@@ -5997,27 +6267,27 @@ class A {
         text = classes_text("""
 func Run(boss: bool) -> (said: string, died: bool, hp: i32, name: string) {
   node desc = Call Player.Describe(
-    .self <- mk.p
+    .self <- mk.p,
   )
   node entry = Entry()
   node hit = Call Player.TakeDamage(
-    .self <- mk.p
-    .amount <- 150
+    .self <- mk.p,
+    .amount <- 150,
   )
   node hp = GetField Player.health(
-    .obj <- mk.p
+    .obj <- mk.p,
   )
   node mk = Call Make(
-    .boss <- entry.boss
+    .boss <- entry.boss,
   )
   node nm = GetField Player.name(
-    .obj <- mk.p
+    .obj <- mk.p,
   )
   node ret = Return(
-    .said <- desc.text
-    .died <- hit.died
-    .hp <- hp.value
-    .name <- nm.value
+    .said <- desc.text,
+    .died <- hit.died,
+    .hp <- hp.value,
+    .name <- nm.value,
   )
 
   exec entry
@@ -6034,35 +6304,35 @@ func Run(boss: bool) -> (said: string, died: bool, hp: i32, name: string) {
         text = classes_text("""
 func Probe(boss: bool) -> (ok: bool, rage: i32, valid: bool, same: bool, other: bool) {
   node as_boss = Cast Boss(
-    .obj <- mk.p
+    .obj <- mk.p,
   )
   node entry = Entry()
   node mk = Call Make(
-    .boss <- entry.boss
+    .boss <- entry.boss,
   )
   node mk2 = Call Make(
-    .boss <- entry.boss
+    .boss <- entry.boss,
   )
   node other = Eq#<Player>(
-    .a <- mk.p
-    .b <- mk2.p
+    .a <- mk.p,
+    .b <- mk2.p,
   )
   node rage = GetField Boss.rage(
-    .obj <- as_boss.result
+    .obj <- as_boss.result,
   )
   node ret = Return(
-    .ok <- as_boss.ok
-    .rage <- rage.value
-    .valid <- valid
-    .same <- same.result
-    .other <- other.result
+    .ok <- as_boss.ok,
+    .rage <- rage.value,
+    .valid <- valid,
+    .same <- same.result,
+    .other <- other.result,
   )
   node same = Eq#<Player>(
-    .a <- mk.p
-    .b <- mk.p
+    .a <- mk.p,
+    .b <- mk.p,
   )
   node valid = IsValid(
-    .obj <- mk.p
+    .obj <- mk.p,
   )
 
   exec entry
@@ -6081,15 +6351,15 @@ func Probe(boss: bool) -> (ok: bool, rage: i32, valid: bool, same: bool, other: 
         text = classes_text("""
 func Safe() -> (code: i32) {
   node caught = Return(
-    .code <- t.code
+    .code <- t.code,
   )
   node entry = Entry()
   node ok = Return(
-    .code <- 0
+    .code <- 0,
   )
   node set = SetField Player.health(
-    .obj <- null
-    .value <- 1
+    .obj <- null,
+    .value <- 1,
   )
   node t = Try()
 
@@ -6108,22 +6378,22 @@ func Safe() -> (code: i32) {
 func Alias() -> (hp: i32) {
   node a = New Player()
   node arr = MakeArray#<Player>#count<1>(
-    .item[0] <- a.result
+    .item[0] <- a.result,
   )
   node entry = Entry()
   node first = ArrayGet#<Player>(
-    .array <- arr.result
-    .index <- 0
+    .array <- arr.result,
+    .index <- 0,
   )
   node hp = GetField Player.health(
-    .obj <- a.result
+    .obj <- a.result,
   )
   node ret = Return(
-    .hp <- hp.value
+    .hp <- hp.value,
   )
   node set = SetField Player.health(
-    .obj <- first.item
-    .value <- 7
+    .obj <- first.item,
+    .value <- 7,
   )
 
   exec entry
@@ -6156,7 +6426,7 @@ func Down() -> (b: Boss) {
   node entry = Entry()
   node p = New Player()
   node ret = Return(
-    .b <- p.result
+    .b <- p.result,
   )
 
   exec entry
@@ -6168,7 +6438,7 @@ func Up() -> (p: Player) {
   node b = New Boss()
   node entry = Entry()
   node ret = Return(
-    .p <- b.result
+    .p <- b.result,
   )
 
   exec entry
@@ -6220,7 +6490,7 @@ class A {
   func Id(self) -> (x: i32) {
     node entry = Entry()
     node ret = Return(
-      .x <- 1
+      .x <- 1,
     )
 
     exec entry
@@ -6231,11 +6501,11 @@ class A {
 func F() -> (x: i32) {
   node a = New A()
   node c = Call A.Id(
-    .self <- a
+    .self <- a,
   )
   node entry = Entry()
   node ret = Return(
-    .x <- c
+    .x <- c,
   )
 
   exec entry
@@ -6279,10 +6549,10 @@ class E {
 func P(p: Player) -> (hp: i32) {
   node entry = Entry()
   node hp = GetField Player.health(
-    .obj <- entry.p
+    .obj <- entry.p,
   )
   node ret = Return(
-    .hp <- hp.value
+    .hp <- hp.value,
   )
 
   exec entry
@@ -6371,18 +6641,18 @@ class Barrel impl Damageable {
     node keep = SetLocal hp_left(
       .value <- Sub#<i32>(
         .a <- GetField Barrel.hp(
-          .obj <- entry.self
-        )
-        .b <- entry.amount
-      )
+          .obj <- entry.self,
+        ),
+        .b <- entry.amount,
+      ),
     )
     node now = GetLocal hp_left()
     node ret = Return(
-      .left <- now
+      .left <- now,
     )
     node set = SetField Barrel.hp(
-      .obj <- entry.self
-      .value <- now
+      .obj <- entry.self,
+      .value <- now,
     )
 
     exec entry
@@ -6394,7 +6664,7 @@ class Barrel impl Damageable {
   func Name(self) -> (name: string) {
     node entry = Entry()
     node ret = Return(
-      .name <- "barrel"
+      .name <- "barrel",
     )
 
     exec entry
@@ -6406,7 +6676,7 @@ class BigBarrel : Barrel {
   func Name(self) -> (name: string) {
     node entry = Entry()
     node ret = Return(
-      .name <- "big barrel"
+      .name <- "big barrel",
     )
 
     exec entry
@@ -6418,7 +6688,7 @@ class Door impl Damageable {
   func Hit(self, amount: i32) -> (left: i32) {
     node entry = Entry()
     node ret = Return(
-      .left <- 99
+      .left <- 99,
     )
 
     exec entry
@@ -6428,7 +6698,7 @@ class Door impl Damageable {
   func Name(self) -> (name: string) {
     node entry = Entry()
     node ret = Return(
-      .name <- "door"
+      .name <- "door",
     )
 
     exec entry
@@ -6442,32 +6712,32 @@ func Smash(which: i32) -> (name: string, left: i32, is_d: bool) {
   node b = New BigBarrel()
   node chk = Branch(
     .cond <- Eq#<i32>(
-      .a <- entry.which
-      .b <- 0
-    )
+      .a <- entry.which,
+      .b <- 0,
+    ),
   )
   node d = New Door()
   node entry = Entry()
   node get = GetLocal t()
   node hit = Call Damageable.Hit(
-    .self <- get
-    .amount <- 4
+    .self <- get,
+    .amount <- 4,
   )
   node nm = Call Damageable.Name(
-    .self <- get
+    .self <- get,
   )
   node ret = Return(
-    .name <- nm
-    .left <- hit
+    .name <- nm,
+    .left <- hit,
     .is_d <- Cast Door(
-      .obj <- get
-    ).ok
+      .obj <- get,
+    ).ok,
   )
   node sb = SetLocal t(
-    .value <- b
+    .value <- b,
   )
   node sd = SetLocal t(
-    .value <- d
+    .value <- d,
   )
 
   exec entry
@@ -6513,7 +6783,7 @@ class Rock {}
 func Down(d: Damageable) -> (door: Door) {
   node entry = Entry()
   node ret = Return(
-    .door <- entry.d
+    .door <- entry.d,
   )
 
   exec entry
@@ -6524,7 +6794,7 @@ func NotOne() -> (d: Damageable) {
   node entry = Entry()
   node n = New Rock()
   node ret = Return(
-    .d <- n
+    .d <- n,
   )
 
   exec entry
@@ -6536,14 +6806,14 @@ func Probe() -> (rock_ok: bool, door_ok: bool) {
   node door = New Door()
   node entry = Entry()
   node is_door = Cast Damageable(
-    .obj <- door.result
+    .obj <- door.result,
   )
   node is_rock = Cast Damageable(
-    .obj <- rock
+    .obj <- rock,
   )
   node ret = Return(
-    .rock_ok <- is_rock.ok
-    .door_ok <- is_door.ok
+    .rock_ok <- is_rock.ok,
+    .door_ok <- is_door.ok,
   )
   node rock = New Rock()
 
@@ -6557,7 +6827,7 @@ func Up() -> (d: Damageable) {
   node entry = Entry()
   node n = New Door()
   node ret = Return(
-    .d <- n.result
+    .d <- n.result,
   )
 
   exec entry
@@ -6628,16 +6898,16 @@ class B impl A, Missing {}
         text = iface_text("""
 func Both() -> (left: i32) {
   node a_use = Call Damageable.Hit(
-    .self <- door.result
-    .amount <- 1
+    .self <- door.result,
+    .amount <- 1,
   )
   node door = New Door()
   node entry = Entry()
   node ret = Return(
-    .left <- a_use.left
+    .left <- a_use.left,
   )
   node z_cast = Cast Door(
-    .obj <- door.result
+    .obj <- door.result,
   )
 
   exec entry
@@ -6654,14 +6924,14 @@ func Both() -> (left: i32) {
         text = iface_text("""
 func F() -> (code: i32) {
   node c = Call Damageable.Name(
-    .self <- null
+    .self <- null,
   )
   node caught = Return(
-    .code <- t.code
+    .code <- t.code,
   )
   node entry = Entry()
   node ok = Return(
-    .code <- 0
+    .code <- 0,
   )
   node t = Try()
 
@@ -6752,13 +7022,13 @@ class Counter {
   func Add(self, amount: i32) {
     node entry = Entry()
     node set = SetField Counter.hits(
-      .obj <- entry.self
+      .obj <- entry.self,
       .value <- Add#<i32>(
         .a <- GetField Counter.hits(
-          .obj <- entry.self
-        )
-        .b <- entry.amount
-      )
+          .obj <- entry.self,
+        ),
+        .b <- entry.amount,
+      ),
     )
 
     exec entry
@@ -6768,7 +7038,7 @@ class Counter {
   event Later(self, amount: i32) {
     node entry = Entry()
     node log = Call host.Log(
-      .message <- "later"
+      .message <- "later",
     )
     node y = Yield()
 
@@ -6783,8 +7053,8 @@ class Player {
 
   func Hit(self, amount: i32) {
     node b = Broadcast Player.OnHit(
-      .obj <- entry.self
-      .amount <- entry.amount
+      .obj <- entry.self,
+      .amount <- entry.amount,
     )
     node entry = Entry()
 
@@ -6798,10 +7068,10 @@ func Boom(amount: i32) {
   node log = Call host.Log(
     .message <- Convert#<i32, string>(
       .value <- Div#<i32>(
-        .a <- 1
-        .b <- 0
-      )
-    )
+        .a <- 1,
+        .b <- 0,
+      ),
+    ),
   )
 
   exec entry
@@ -6810,50 +7080,50 @@ func Boom(amount: i32) {
 
 func Run() -> (hits: i32, twice: i32) {
   node add = CreateDelegate Counter.Add(
-    .target <- c
+    .target <- c,
   )
   node b1 = Bind Player.OnHit(
-    .obj <- p
-    .handler <- add
+    .obj <- p,
+    .handler <- add,
   )
   node b2 = Bind Player.OnHit(
-    .obj <- p
-    .handler <- CreateDelegate Boom()
+    .obj <- p,
+    .handler <- CreateDelegate Boom(),
   )
   node b3 = Bind Player.OnHit(
-    .obj <- p
+    .obj <- p,
     .handler <- CreateDelegate Counter.Later(
-      .target <- c
-    )
+      .target <- c,
+    ),
   )
   node b4 = Bind Player.OnHit(
-    .obj <- p
-    .handler <- add
+    .obj <- p,
+    .handler <- add,
   )
   node c = New Counter()
   node entry = Entry()
   node h1 = Call Player.Hit(
-    .self <- p
-    .amount <- 5
+    .self <- p,
+    .amount <- 5,
   )
   node h2 = Call Player.Hit(
-    .self <- p
-    .amount <- 7
+    .self <- p,
+    .amount <- 7,
   )
   node inv = Invoke#<delegate#<(i32) -> (i32)>>(
-    .delegate <- CreateDelegate Twice()
-    .arg0 <- 21
+    .delegate <- CreateDelegate Twice(),
+    .arg0 <- 21,
   )
   node p = New Player()
   node ret = Return(
     .hits <- GetField Counter.hits(
-      .obj <- c
-    )
-    .twice <- inv
+      .obj <- c,
+    ),
+    .twice <- inv,
   )
   node ub = Unbind Player.OnHit(
-    .obj <- p
-    .handler <- add
+    .obj <- p,
+    .handler <- add,
   )
 
   exec entry
@@ -6874,9 +7144,9 @@ func Twice(x: i32) -> (y: i32) {
   node entry = Entry()
   node ret = Return(
     .y <- Mul#<i32>(
-      .a <- entry.x
-      .b <- 2
-    )
+      .a <- entry.x,
+      .b <- 2,
+    ),
   )
 
   exec entry
@@ -6930,7 +7200,7 @@ class Loud : Counter {
   func Add(self, amount: i32) {
     node entry = Entry()
     node log = Call host.Log(
-      .message <- "loud"
+      .message <- "loud",
     )
 
     exec entry
@@ -6940,12 +7210,12 @@ class Loud : Counter {
 
 func Over() {
   node d = CreateDelegate Counter.Add(
-    .target <- l
+    .target <- l,
   )
   node entry = Entry()
   node inv = Invoke#<delegate#<(i32)>>(
-    .delegate <- d.result
-    .arg0 <- 1
+    .delegate <- d.result,
+    .arg0 <- 1,
   )
   node l = New Loud()
 
@@ -6964,14 +7234,14 @@ func Over() {
         text = delegates_text("""
 func NullInvoke() -> (code: i32) {
   node caught = Return(
-    .code <- t.code
+    .code <- t.code,
   )
   node entry = Entry()
   node inv = Invoke#<delegate#<(i32) -> (i32)>>(
-    .delegate <- null
+    .delegate <- null,
   )
   node ok = Return(
-    .code <- 0
+    .code <- 0,
   )
   node t = Try()
 
@@ -7006,13 +7276,13 @@ func Bad() {
   node d = CreateDelegate Twice()
   node entry = Entry()
   node eq = Eq#<delegate#<(i32) -> (i32)>>(
-    .a <- d.result
-    .b <- d.result
+    .a <- d.result,
+    .b <- d.result,
   )
   node p = New Player()
   node wrong = Bind Player.OnHit(
-    .obj <- p.result
-    .handler <- d.result
+    .obj <- p.result,
+    .handler <- d.result,
   )
 
   exec entry
@@ -7043,7 +7313,7 @@ func Native() {
 @latent
 func Waits() {
   node d = Delay(
-    .seconds <- 1.0
+    .seconds <- 1.0,
   )
   node entry = Entry()
 
@@ -7065,8 +7335,8 @@ class Twin {
 @pure
 func P(p: Player) {
   node b = Broadcast Player.OnHit(
-    .obj <- entry.p
-    .amount <- 1
+    .obj <- entry.p,
+    .amount <- 1,
   )
   node entry = Entry()
 
@@ -7139,37 +7409,34 @@ class Bag {
 }
 
 func Alias() -> (a: array#<i32>, b: array#<i32>, c: array#<i32>, d: array#<i32>) {
-  local a: array#<i32>
-  local b: array#<i32>
-
   node add_a = ArrayAdd#<i32> a(
-    .item <- 1
+    .item <- 1,
   )
   node add_a2 = ArrayAdd#<i32> a(
-    .item <- 2
+    .item <- 2,
   )
   node bag = New Bag()
   node bag_items = GetField Bag.items(
-    .obj <- bag
+    .obj <- bag,
   )
   node call = Call Mutate(
-    .x <- get_a
+    .x <- get_a,
   )
   node copy_b = SetLocal b(
-    .value <- get_a
+    .value <- get_a,
   )
   node entry = Entry()
   node get_a = GetLocal a()
   node get_b = GetLocal b()
   node put = SetField Bag.items(
-    .obj <- bag
-    .value <- get_a
+    .obj <- bag,
+    .value <- get_a,
   )
   node ret = Return(
-    .a <- get_a
-    .b <- get_b
-    .c <- bag_items
-    .d <- call
+    .a <- get_a,
+    .b <- get_b,
+    .c <- bag_items,
+    .d <- call,
   )
 
   exec entry
@@ -7186,19 +7453,19 @@ func Build(n: i32) -> (len: i32) {
   local acc: array#<i32>
 
   node add = ArrayAdd#<i32> acc(
-    .item <- loop.index
+    .item <- loop.index,
   )
   node entry = Entry()
   node get = GetLocal acc()
   node len = ArrayLength#<i32>(
-    .array <- get
+    .array <- get,
   )
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- entry.n
+    .first <- 1,
+    .last <- entry.n,
   )
   node ret = Return(
-    .len <- len
+    .len <- len,
   )
 
   exec entry
@@ -7213,18 +7480,18 @@ func Bump(a: array#<i32>) -> (len: i32) {
   local mine: array#<i32>
 
   node add = ArrayAdd#<i32> mine(
-    .item <- 9
+    .item <- 9,
   )
   node entry = Entry()
   node get = GetLocal mine()
   node keep = SetLocal mine(
-    .value <- entry.a
+    .value <- entry.a,
   )
   node len = ArrayLength#<i32>(
-    .array <- get
+    .array <- get,
   )
   node ret = Return(
-    .len <- len
+    .len <- len,
   )
 
   exec entry
@@ -7237,15 +7504,15 @@ func Mutate(x: array#<i32>) -> (y: array#<i32>) {
   local mine: array#<i32>
 
   node add = ArrayAdd#<i32> mine(
-    .item <- 7
+    .item <- 7,
   )
   node entry = Entry()
   node get = GetLocal mine()
   node keep = SetLocal mine(
-    .value <- entry.x
+    .value <- entry.x,
   )
   node ret = Return(
-    .y <- get
+    .y <- get,
   )
 
   exec entry
@@ -7259,33 +7526,33 @@ func Snapshot() -> (seen: i32, after: i32) {
   local n: i32
 
   node a1 = ArrayAdd#<i32> a(
-    .item <- 1
+    .item <- 1,
   )
   node a2 = ArrayAdd#<i32> a(
-    .item <- 2
+    .item <- 2,
   )
   node cnt = GetLocal n()
   node entry = Entry()
   node get_a = GetLocal a()
   node grow = ArrayAdd#<i32> a(
-    .item <- 0
+    .item <- 0,
   )
   node inc = Add#<i32>(
-    .a <- cnt
-    .b <- 1
+    .a <- cnt,
+    .b <- 1,
   )
   node len = ArrayLength#<i32>(
-    .array <- get_a
+    .array <- get_a,
   )
   node loop = Macro std.flow.ForEach#<i32>(
-    .array <- get_a
+    .array <- get_a,
   )
   node ret = Return(
-    .seen <- cnt
-    .after <- len
+    .seen <- cnt,
+    .after <- len,
   )
   node set_n = SetLocal n(
-    .value <- inc
+    .value <- inc,
   )
 
   exec entry
@@ -7366,7 +7633,7 @@ func Hello() {
   node beep = Call host.Beep()
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "hi"
+    .message <- "hi",
   )
 
   exec entry
@@ -7421,7 +7688,7 @@ class CapabilityTests(unittest.TestCase):
 func Hello() {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "hi"
+    .message <- "hi",
   )
 
   exec entry
@@ -7503,7 +7770,7 @@ func F() {
 func Hello() {
   node entry = Entry()
   node log = Call host.Log(
-    .message <- "hi"
+    .message <- "hi",
   )
 
   exec entry
@@ -7530,9 +7797,9 @@ class Shouter : Ticker {
     node parent = CallParent Tick()
     node ret = Return(
       .n <- Mul#<i32>(
-        .a <- parent
-        .b <- 10
-      )
+        .a <- parent,
+        .b <- 10,
+      ),
     )
 
     exec entry
@@ -7547,7 +7814,7 @@ class Ticker {
   func Greet(self) {
     node entry = Entry()
     node hi = Call host.Log(
-      .message <- "hello"
+      .message <- "hello",
     )
     node once = Macro std.flow.DoOnce()
 
@@ -7558,8 +7825,8 @@ class Ticker {
 
   func Keep(self, x: i32) {
     node add = ArrayAdd#<i32> Ticker.items(
-      .obj <- entry.self
-      .item <- entry.x
+      .obj <- entry.self,
+      .item <- entry.x,
     )
     node entry = Entry()
 
@@ -7572,13 +7839,13 @@ class Ticker {
 
     node entry = Entry()
     node ret = Return(
-      .n <- GetState count()
+      .n <- GetState count(),
     )
     node set = SetState count(
       .value <- Add#<i32>(
-        .a <- GetState count()
-        .b <- 1
-      )
+        .a <- GetState count(),
+        .b <- 1,
+      ),
     )
 
     exec entry
@@ -7591,24 +7858,24 @@ func Fill(t: Ticker) -> (before: array#<i32>, after: array#<i32>) {
   local snap: array#<i32>
 
   node add = ArrayAdd#<i32> Ticker.items(
-    .obj <- entry.t
-    .item <- 2
+    .obj <- entry.t,
+    .item <- 2,
   )
   node entry = Entry()
   @live
   node get = GetField Ticker.items(
-    .obj <- entry.t
+    .obj <- entry.t,
   )
   node keep = Call Ticker.Keep(
-    .self <- entry.t
-    .x <- 1
+    .self <- entry.t,
+    .x <- 1,
   )
   node ret = Return(
-    .before <- GetLocal snap()
-    .after <- get
+    .before <- GetLocal snap(),
+    .after <- get,
   )
   node take = SetLocal snap(
-    .value <- get
+    .value <- get,
   )
 
   exec entry
@@ -7706,8 +7973,8 @@ func Loose() {
 @pure
 func P(t: Ticker) {
   node add = ArrayAdd#<i32> Ticker.items(
-    .item <- 1
-    .obj <- entry.t
+    .item <- 1,
+    .obj <- entry.t,
   )
   node entry = Entry()
 
@@ -7744,37 +8011,37 @@ DET = """
 func Maths(x: f64) -> (s: f64, p: f64, mn: f64, mx: f64, nan_eq: bool) {
   node entry = Entry()
   node max = Max#<f64>(
-    .a <- 0.0
-    .b <- neg_zero
+    .a <- 0.0,
+    .b <- neg_zero,
   )
   node min = Min#<f64>(
-    .a <- 0.0
-    .b <- neg_zero
+    .a <- 0.0,
+    .b <- neg_zero,
   )
   node nan = Div#<f64>(
-    .a <- 0.0
-    .b <- 0.0
+    .a <- 0.0,
+    .b <- 0.0,
   )
   node nan_eq = Eq#<f64>(
-    .a <- nan
-    .b <- nan
+    .a <- nan,
+    .b <- nan,
   )
   node neg_zero = Neg#<f64>(
-    .value <- 0.0
+    .value <- 0.0,
   )
   node pow = Call std.math.Pow(
-    .a <- entry.x
-    .b <- 0.5
+    .a <- entry.x,
+    .b <- 0.5,
   )
   node ret = Return(
-    .s <- sin
-    .p <- pow
-    .mn <- min
-    .mx <- max
-    .nan_eq <- nan_eq
+    .s <- sin,
+    .p <- pow,
+    .mn <- min,
+    .mx <- max,
+    .nan_eq <- nan_eq,
   )
   node sin = Call std.math.Sin(
-    .x <- entry.x
+    .x <- entry.x,
   )
 
   exec entry
@@ -7784,20 +8051,20 @@ func Maths(x: f64) -> (s: f64, p: f64, mn: f64, mx: f64, nan_eq: bool) {
 event Countdown() {
   node entry = Entry()
   node go = Call host.Log(
-    .message <- "Go!"
+    .message <- "Go!",
   )
   node loop = Macro ForRange(
-    .first <- 1
-    .last <- 3
+    .first <- 1,
+    .last <- 3,
   )
   node say = Call host.Log(
-    .message <- txt
+    .message <- txt,
   )
   node txt = Convert#<i32, string>(
-    .value <- loop.index
+    .value <- loop.index,
   )
   node wait = Delay(
-    .seconds <- 0.5
+    .seconds <- 0.5,
   )
 
   exec entry
@@ -7890,12 +8157,12 @@ class Box {
   func Set(self, n: i32) {
     exec Entry()
     exec SetField n(
-      .obj <- self
-      .value <- n
+      .obj <- it.self,
+      .value <- it.n,
     )
     exec Broadcast Changed(
-      .obj <- self
-      .n <- n
+      .obj <- it.self,
+      .n <- it.n,
     )
   }
 }
@@ -7903,10 +8170,10 @@ class Box {
 event Wait(s: std.Signal) {
   exec Entry()
   exec Await(
-    .signal <- s
+    .signal <- it.s,
   )
   exec Call host.Log(
-    .message <- "woken"
+    .message <- "woken",
   )
 }
 """
@@ -7951,7 +8218,7 @@ event Wait(s: std.Signal) {
 event Wait(s: std.Signal) {
   exec Entry()
   exec Await(
-    .signal <- s
+    .signal <- it.s,
   )
 }
 """)
@@ -8051,7 +8318,7 @@ extern func host.Missing(x: i32)
 func F() {
   node entry = Entry()
   node c = Call host.Missing(
-    .x <- 1
+    .x <- 1,
   )
 
   exec entry
@@ -8080,57 +8347,57 @@ module tests.fizzbuzz
 extern func host.Log(message: string) -> ()
 
 func Main() {
-  exec Entry{pos=(0, 0)}()
-  exec Macro std.flow.ForRange{pos=(200, 0)}(
-    .first <- 1
-    .last <- 15
-  ).each|index| -> {
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0)} Macro std.flow.ForRange(
+    .first <- 1,
+    .last <- 15,
+  ).each|.index| -> {
     @note("Check 15")
-    exec Branch{pos=(788, 0)}(
-      .cond <- Eq#<i32>{pos=(608, 64)}(
-        .a <- Rem#<i32>{pos=(475, 64)}(
-          .a <- index
-          .b <- 15
-        )
-        .b <- 0
-      )
+    exec ~{(788, 0)} Branch(
+      .cond <- ~{(608, 64)} Eq#<i32>(
+        .a <- ~{(475, 64)} Rem#<i32>(
+          .a <- it.index,
+          .b <- 15,
+        ),
+        .b <- 0,
+      ),
     ).then -> {
-      exec Call host.Log{pos=(972, -138)}(
-        .message <- "FizzBuzz"
+      exec ~{(972, -138)} Call host.Log(
+        .message <- "FizzBuzz",
       )
     }.else -> {
       @note("Check 3")
-      exec Branch{pos=(1043, 20)}(
-        .cond <- Eq#<i32>{pos=(609, 154)}(
-          .a <- Rem#<i32>{pos=(474, 156)}(
-            .a <- index
-            .b <- 3
-          )
-          .b <- 0
-        )
+      exec ~{(1043, 20)} Branch(
+        .cond <- ~{(609, 154)} Eq#<i32>(
+          .a <- ~{(474, 156)} Rem#<i32>(
+            .a <- it.index,
+            .b <- 3,
+          ),
+          .b <- 0,
+        ),
       ).then -> {
-        exec Call host.Log{pos=(1255, -140)}(
-          .message <- "Fizz"
+        exec ~{(1255, -140)} Call host.Log(
+          .message <- "Fizz",
         )
       }.else -> {
         @note("Check 5")
-        exec Branch{pos=(1282, 40)}(
-          .cond <- Eq#<i32>{pos=(609, 246)}(
-            .a <- Rem#<i32>{pos=(475, 246)}(
-              .a <- index
-              .b <- 5
-            )
-            .b <- 0
-          )
+        exec ~{(1282, 40)} Branch(
+          .cond <- ~{(609, 246)} Eq#<i32>(
+            .a <- ~{(475, 246)} Rem#<i32>(
+              .a <- it.index,
+              .b <- 5,
+            ),
+            .b <- 0,
+          ),
         ).then -> {
-          exec Call host.Log{pos=(1502, -141)}(
-            .message <- "Buzz"
+          exec ~{(1502, -141)} Call host.Log(
+            .message <- "Buzz",
           )
         }.else -> {
-          exec Call host.Log{pos=(1531, 60)}(
-            .message <- Convert#<i32, string>{pos=(474, 346)}(
-              .value <- index
-            )
+          exec ~{(1531, 60)} Call host.Log(
+            .message <- ~{(474, 346)} Convert#<i32, string>(
+              .value <- it.index,
+            ),
           )
         }
       }
@@ -8153,27 +8420,27 @@ class StdFlowTests(unittest.TestCase):
 func Main() {
   node entry = Entry()
   node rep = Macro std.flow.Repeat(
-    .times <- 3
+    .times <- 3,
   )
   node flip = Macro std.flow.FlipFlop()
   node log_a = Call host.Log(
-    .message <- "A"
+    .message <- "A",
   )
   node log_b = Call host.Log(
-    .message <- "B"
+    .message <- "B",
   )
   node five = Macro std.flow.ForRange(
-    .first <- 1
-    .last <- 5
+    .first <- 1,
+    .last <- 5,
   )
   node limited = Macro std.flow.DoN(
-    .n <- 2
+    .n <- 2,
   )
   node n_text = Convert#<i32, string>(
-    .value <- limited.counter
+    .value <- limited.counter,
   )
   node log_n = Call host.Log(
-    .message <- n_text
+    .message <- n_text,
   )
 
   exec entry
@@ -8292,7 +8559,7 @@ class DebuggerTests(unittest.TestCase):
             if phase == "ready" and f.endswith("Square") and node == "1":
                 frames = snapshot()
                 stacks.append(([fr.func.name.split(".")[-1] for fr in frames],
-                               frames[-1].named_locals()["x"]))
+                               frames[-1].named_locals()["it.x"]))
         vm = VM(hook=hook, output=lambda s: None)
         vm.call(vm.load(r.wbc), "Main", [])
         self.assertEqual(stacks[0], (["Main", "Square"], 1))
@@ -8327,11 +8594,11 @@ class ExplainTests(unittest.TestCase):
 func F() {
   node entry = Entry()
   node n = Add#<i32>(
-    .a <- 1
-    .b <- 2
+    .a <- 1,
+    .b <- 2,
   )
   node log = Call host.Log(
-    .message <- n
+    .message <- n,
   )
 
   exec entry
@@ -8477,9 +8744,9 @@ class WebApiTests(unittest.TestCase):
                 line = lines[info["line"] - 1]
                 if nid.rsplit(".", 1)[-1].isidentifier() and "." in nid:
                     pin = nid.rsplit(".", 1)[1]           # inline: the line of the input it feeds
-                    self.assertRegex(line, rf"^\s*\.{pin} <- {info['what']}\b")
+                    self.assertRegex(line, rf"^\s*\.{pin} <- (~\{{[^}}]*\}} )?{info['what']}\b")
                 else:                                     # an exec statement
-                    self.assertRegex(line, rf"^\s*exec {info['what']}\b")
+                    self.assertRegex(line, rf"^\s*exec (~\{{[^}}]*\}} )?{info['what']}\b")
         self.assertEqual(r["nodes"]["Square"]["1"]["what"], "Return")
 
     def test_debug_run_records_frames_and_values(self):
@@ -8495,7 +8762,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual([(f["graph"], f["node"]) for f in frames[0]],
                          [("Main", "1.each.0.message.b.value"), ("Square", "1")])
         self.assertEqual([f[-1]["vars"] for f in frames][:2],
-                         [[["x", "parameter", "i32", "1"]], [["x", "parameter", "i32", "2"]]])
+                         [[["it.x", "parameter", "i32", "1"]], [["it.x", "parameter", "i32", "2"]]])
         self.assertEqual([s["depth"] for s in rets], [1] * 5)
         self.assertEqual(r["counts"]["Square"]["1"], 5)
         # the output a step had seen grows as the run goes on
@@ -8503,8 +8770,8 @@ class WebApiTests(unittest.TestCase):
 
     def test_debug_run_fault_and_truncation(self):
         from wiret import webapi
-        text = (lesson("02_variables.wiret").replace(".value <- Add#<i32>", ".value <- Div#<i32>")
-                .replace(".b <- 5", ".b <- 0"))
+        text = (sub(sub(lesson("02_variables.wiret"), "} Add#<i32>(", "} Div#<i32>("),
+                    ".b <- 5,", ".b <- 0,"))
         r = json.loads(webapi.debug_run(text))
         self.assertFalse(r["ok"])
         self.assertEqual(r["fault"], {"graph": "Main", "node": "2.value"})
@@ -8564,7 +8831,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(self.edit(text, "Main", op="literal", node="2.value", pin="b", text="1.5"),
                          {"ok": False, "message": "1.5 is not a valid i32"})
         r = self.edit(text, "Main", op="literal", node="2.value", pin="b", text="")
-        self.assertNotIn(".b <-", r["text"].split("Add#<i32>")[1].split("exec Call")[0])
+        self.assertNotIn(".b <-", r["text"].split("Add#<i32>")[1].split("exec ~{(980, 0)}")[0])
         self.assertEqual(json.loads(webapi.literal_prompt(text, "Main", "2.value", "b")),
                          {"type": "i32", "current": "5", "hint": ""})
         # a string needs no quotes
@@ -8626,11 +8893,11 @@ class WebApiTests(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["select"], "3.message")             # written inline in 3.message
         # x: (440 + 120 + 980) / 2 - 60; the GetLocal, now read twice, gets a name
-        self.assertIn("    .message <- Convert#<i32, string>{pos=(710, 250)}(\n"
-                      "      .value <- score\n    )\n", r["text"])
-        self.assertIn("  node score = GetLocal score{pos=(440, 420)}()\n", r["text"])
+        self.assertIn("    .message <- ~{(710, 250)} Convert#<i32, string>(\n"
+                      "      .value <- score,\n    ),\n", r["text"])
+        self.assertIn("  node score = ~{(440, 420)} GetLocal score()\n", r["text"])
         # the Concat it replaced is wired to nothing, so it is kept after a `!`
-        self.assertIn("  !Call std.string.Concat{pos=(780, 180)}(\n", r["text"])
+        self.assertIn("  !~{(780, 180)} Call std.string.Concat(\n", r["text"])
         refused = {
             "Connect an output pin to an input pin.": (["2.value", "out", "result"], [now, "out", "value"]),
             "A node cannot be wired to itself.": (["2.value", "out", "result"], ["2.value", "in", "a"]),
@@ -8641,9 +8908,9 @@ class WebApiTests(unittest.TestCase):
         # the second SetLocal is skipped: it moves into a `!{ }` block that still goes on to
         # the Log, which is entered from two places now and so is named
         r = self.edit(text, "Main", op="connect", a=["1", "out", "then"], b=["3", "in", "in"])
-        self.assertIn("  exec SetLocal score{pos=(200, 0)}(\n    .value <- 10\n  )\n  exec log\n",
+        self.assertIn("  exec ~{(200, 0)} SetLocal score(\n    .value <- 10,\n  )\n  exec log\n",
                       r["text"])
-        self.assertIn("  !{\n    exec SetLocal score{pos=(560, 0)}(\n", r["text"])
+        self.assertIn("  !{\n    exec ~{(560, 0)} SetLocal score(\n", r["text"])
         self.assertIn("    goto log\n  }\n", r["text"])
         self.assertEqual(run(r["text"], "Main")[1], ["Your score is 10"])
         r = self.edit(r["text"], "Main", op="disconnect", node="1", dir="out", pin="then")
@@ -8656,30 +8923,30 @@ class WebApiTests(unittest.TestCase):
         r = self.edit(freed, "Main", op="connect_to_node", a=[old, "out", "value"], node="2.value")
         self.assertEqual(r["message"], "Bound 2.value.b = 2.value.a.value")
         # now read twice, the GetLocal is named
-        self.assertIn("      .a <- score\n      .b <- score\n", r["text"])
+        self.assertIn("      .a <- score,\n      .b <- score,\n", r["text"])
         r = self.edit(text, "Main", op="disconnect", node="2.value", dir="out", pin="result")
-        self.assertIn("  exec SetLocal score{pos=(560, 0)}()\n", r["text"])
-        self.assertIn("  !Add#<i32>{pos=(360, 160)}(\n", r["text"])
+        self.assertIn("  exec ~{(560, 0)} SetLocal score()\n", r["text"])
+        self.assertIn("  !~{(360, 160)} Add#<i32>(\n", r["text"])
 
     def test_edit_move_delete_and_comments(self):
         text = lesson("02_variables.wiret")
         r = self.edit(text, "Main", op="move", moves=[["0", 10.6, -20.2]])
-        self.assertIn("exec Entry{pos=(11, -20)}()", r["text"])
+        self.assertIn("exec ~{(11, -20)} Entry()", r["text"])
         r = self.edit(text, "Main", op="delete", node="3.message.b")
         self.assertEqual(r["message"], "Deleted 3.message.b and 1 wire(s): "
                                        "3.message.b.result -> 3.message.b")
         self.assertIn('detached: "3.message.b"', r["text"])        # its note is kept
-        self.assertIn("  !GetLocal score{pos=(440, 420)}()\n", r["text"])
+        self.assertIn("  !~{(440, 420)} GetLocal score()\n", r["text"])
         self.assertEqual(self.edit(text + "garbage(", "Main", op="move", moves=[]),
                          {"ok": False, "message": "Fix the parse error in the source before editing the graph."})
         # a node without a position gets one where it was drawn
-        unplaced = text.replace("exec Entry{pos=(0, 0)}()", "exec Entry()")
+        unplaced = text.replace("exec ~{(0, 0)} Entry()", "exec Entry()")
         r = self.edit(unplaced, "Main", op="move", moves=[["1", 200, 0]])
-        self.assertRegex(r["text"], r"exec Entry\{pos=\(-?\d+, -?\d+\)\}\(\)")
+        self.assertRegex(r["text"], r"exec ~\{\(-?\d+, -?\d+\)\} Entry\(\)")
         # a // comment directly above a statement is kept through an edit
-        kept = text.replace("  exec Entry{", "  // the start\n  exec Entry{")
+        kept = sub(text, "  exec ~{(0, 0)} Entry", "  // the start\n  exec ~{(0, 0)} Entry")
         r = self.edit(kept, "Main", op="move", moves=[["0", 1, 1]])
-        self.assertIn("  // the start\n  exec Entry{pos=(1, 1)}()\n", r["text"])
+        self.assertIn("  // the start\n  exec ~{(1, 1)} Entry()\n", r["text"])
         # one attached to nothing cannot be kept: ask first, then convert it to a note
         commented = text.replace("func Main() {", "func Main() {\n  // keep me\n")
         self.assertEqual(self.edit(commented, "Main", op="move", moves=[["0", 1, 1]]),
@@ -8717,16 +8984,16 @@ class WebApiTests(unittest.TestCase):
         # adding: at the point given, wired to nothing yet, so after a `!`
         r = self.edit(text, "Main", op="add", kind="Mul", symbol=None, targs=["i32"], x=10, y=20)
         self.assertEqual((r["message"], r["select"]), ("Added ~0", "~0"))
-        self.assertIn("  !Mul#<i32>{pos=(10, 20)}()\n", r["text"])
+        self.assertIn("  !~{(10, 20)} Mul#<i32>()\n", r["text"])
         # wired to the dragged pin (a producer goes to its left)
         r = self.edit(text, "Main", op="add", kind="Call", symbol="std.string.Concat", targs=[],
                       x=500, y=300, context=["3", "in", "message"])
         self.assertEqual(r["select"], "3.message")
-        self.assertIn("    .message <- Call std.string.Concat{pos=(300, 300)}()\n", r["text"])
+        self.assertIn("    .message <- ~{(300, 300)} Call std.string.Concat(),\n", r["text"])
         r = self.edit(text, "Main", op="add", kind="Branch", symbol=None, targs=[], x=300, y=200,
                       context=["1", "out", "then"])
         self.assertEqual(r["select"], "2")
-        self.assertIn("  exec Branch{pos=(300, 200)}()\n", r["text"])
+        self.assertIn("  exec ~{(300, 200)} Branch()\n", r["text"])
 
     def test_graph_nodes_carry_descriptions(self):
         from wiret import webapi
@@ -8783,13 +9050,13 @@ class WebApiTests(unittest.TestCase):
         self.assertIn(".value <- Mood::Sleepy", run({"kind": "pin", "node": "3.value", "dir": "in", "pin": "value"}, "Mood::Sleepy")["text"])
         r = run({"kind": "pin", "node": "3.value", "dir": "in", "pin": "obj"}, "Make a Pet for 'obj'", geoms={"3.value": [300, 0, 150]})
         self.assertEqual(r["select"], "3.value.obj")
-        self.assertIn("      .obj <- MakeStruct Pet{pos=(80, 0)}()\n", r["text"])
+        self.assertIn("      .obj <- ~{(80, 0)} MakeStruct Pet(),\n", r["text"])
         r = run({"kind": "pin", "node": "1.value", "dir": "out", "pin": "result"}, "Break 'result' into fields", geoms={"1.value": [0, 160, 120]})
-        self.assertIn("BreakStruct Pet{pos=(180, 160)}(", r["text"])
+        self.assertIn("~{(180, 160)} BreakStruct Pet(", r["text"])
         # naming a node declares it at the top of the function, after the names already there
         r = run({"kind": "node", "node": "3"}, "Name…", "store")
         self.assertEqual((r["message"], r["select"]), ("Renamed 3 to store", "store"))
-        self.assertIn("  node store = SetLocal pet{pos=(640, 0)}(\n", r["text"])
+        self.assertIn("  node store = ~{(640, 0)} SetLocal pet(\n", r["text"])
         self.assertIn("  exec store\n", r["text"])
         self.assertEqual(run({"kind": "node", "node": "3"}, "Name…", "2x"),
                          {"ok": False, "message": "Not a valid name."})
@@ -8797,15 +9064,16 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('color="#C0392B"', run(node, "Colour…", "#c0392b")["text"])
         self.assertEqual(run(node, "Colour…", "red")["message"], "Use the form #RRGGBB.")
         # a semantic decorator stands above the node, which stays where it is written
-        self.assertIn('    @disabled\n    .value <- MakeStruct Pet{pos=(-105, 81)}(\n',
+        self.assertIn('    @disabled\n    .value <- ~{(-105, 81)} MakeStruct Pet(\n',
                       run(node, "Disable (@disabled)")["text"])
-        self.assertIn('    @note("Hi")\n    .value <- MakeStruct Pet', run(node, "Add note…", "Hi")["text"])
+        self.assertIn('    @note("Hi")\n    .value <- ~{(-105, 81)} MakeStruct Pet',
+                      run(node, "Add note…", "Hi")["text"])
         r = run({"kind": "canvas", "x": 10, "y": 20}, "Add box here…", "Pets")
-        self.assertIn('  box {title="Pets", pos=(10, 20), size=(360, 220)}\n', r["text"])
+        self.assertIn('  pres ~{(10, 20), size=(360, 220), title=\"Pets\"} Box()\n', r["text"])
         box = {"kind": "box", "box": "box.0"}
         self.assertIn("size=(500, 300)", run(box, "Resize…", "500, 300", source=r["text"])["text"])
         self.assertEqual(run(box, "Resize…", "big", source=r["text"])["message"], "Enter the width and height, as in 360, 220.")
-        self.assertIn('box {title="Cats"', run(box, "Rename title…", "Cats", source=r["text"])["text"])
+        self.assertIn('title="Cats"} Box()', run(box, "Rename title…", "Cats", source=r["text"])["text"])
         self.assertIn("local count: i32", run({"kind": "canvas"}, "Add local…", "count: i32")["text"])
         self.assertIn("Use a valid name", run({"kind": "canvas"}, "Add local…", "x: Nope")["message"])
         self.assertIn('@note("Short")', run({"kind": "note", "note": "3.value|0"}, "Edit note…", "Short")["text"])
@@ -8833,7 +9101,7 @@ func Main() {
         e = next(e for e in seq if e["label"] == "Set output count (#count)…")
         self.assertEqual(e["ask"], {"label": "Number of outputs:", "value": "2"})
         r = self.edit(text, "Main", **{**e["action"], "text": "3"})
-        self.assertIn("  exec Sequence#count<3>{pos=(250, 0)}()\n", r["text"])
+        self.assertIn("  exec ~{(250, 0)} Sequence#count<3>()\n", r["text"])
         self.assertEqual(self.edit(text, "Main", **{**e["action"], "text": "99"})["message"],
                          "Enter a whole number from 1 to 64.")
         # "Add case" on a Switch: a case with the first member no case has yet
@@ -8841,7 +9109,7 @@ func Main() {
         self.assertTrue(any(e.get("label") == "Add then"
                             for e in self.menu(text, "Main", kind="node", node="1")))
         r = self.edit(text, "Main", **e["action"])
-        self.assertIn("!exec Switch#<Mode>#cases<1>{pos=", r["text"])
+        self.assertRegex(r["text"], r"!exec ~\{\(-?\d+, -?\d+\)\} Switch#<Mode>#cases<1>\(\)")
         self.assertIn(").case[0] Mode::Idle -> {}\n", r["text"])
         r = self.edit(r["text"], "Main", op="add_pin", node="~0")
         self.assertIn(").case[0] Mode::Idle -> {}.case[1] Mode::Chase -> {}\n", r["text"])
@@ -8852,36 +9120,36 @@ func Main() {
         pins = self.menu(r["text"], "Main", kind="pin", node="~0", dir="out", pin="case[0]")
         e = next(e for e in pins if e.get("label") == "Remove pin 'case[0]'")
         r = self.edit(r["text"], "Main", **e["action"])
-        self.assertIn("!exec Switch#<Mode>#cases<2>{pos=", r["text"])
+        self.assertRegex(r["text"], r"!exec ~\{\(-?\d+, -?\d+\)\} Switch#<Mode>#cases<2>\(\)")
         self.assertIn(").case[0] Mode::Chase -> {}.case[1] -> {}\n", r["text"])
         self.assertFalse(any(e.get("label", "").startswith("Remove pin") for e in
                              self.menu(r["text"], "Main", kind="pin", node="~0", dir="out",
                                        pin="default")))
         # and on a Sequence: one more `then`
         r = self.edit(text, "Main", op="add_pin", node="1")
-        self.assertIn("  exec Sequence#count<3>{pos=(250, 0)}()\n", r["text"])
+        self.assertIn("  exec ~{(250, 0)} Sequence#count<3>()\n", r["text"])
 
     def test_make_array_items_are_added_and_removed(self):
         from wiret import viewmodel
         from wiret.checker import GraphInfo
         from wiret.registry import ModuleIndex
         text = ("wiret 1\nmodule m\n\nextern func host.Log(message: string)\n\nfunc Main() {\n"
-                "  exec Entry{pos=(0, 0)}()\n\n"
-                "  !MakeArray#<i32>#count<3>{pos=(0, 100)}(\n"
-                "    .item[0] <- 10\n    .item[1] <- 20\n    .item[2] <- 30\n  )\n}\n")
+                "  exec ~{(0, 0)} Entry()\n\n"
+                "  !~{(0, 100)} MakeArray#<i32>#count<3>(\n"
+                "    .item[0] <- 10,\n    .item[1] <- 20,\n    .item[2] <- 30,\n  )\n}\n")
         self.assertEqual(print_module(parse(text)), text)
         # the item's − removes it, and the items after it move up with their values
         pins = self.menu(text, "Main", kind="pin", node="~0", dir="in", pin="item[0]")
         e = next(e for e in pins if e.get("label") == "Remove pin 'item[0]'")
         r = self.edit(text, "Main", **e["action"])
-        self.assertIn("!MakeArray#<i32>#count<2>{pos=(0, 100)}(\n    .item[0] <- 20\n"
-                      "    .item[1] <- 30\n  )", r["text"])
+        self.assertIn("!~{(0, 100)} MakeArray#<i32>#count<2>(\n    .item[0] <- 20,\n"
+                      "    .item[1] <- 30,\n  )", r["text"])
         r = self.edit(r["text"], "Main", op="add_pin", node="~0")
-        self.assertIn("!MakeArray#<i32>#count<3>{pos=", r["text"])
+        self.assertIn("!~{(0, 100)} MakeArray#<i32>#count<3>(", r["text"])
         # down to no items, which is an empty array
         for _ in range(3):
             r = self.edit(r["text"], "Main", op="remove_pin", node="~0", pin="item[0]")
-        self.assertIn("!MakeArray#<i32>#count<0>{pos=(0, 100)}()", r["text"])
+        self.assertIn("!~{(0, 100)} MakeArray#<i32>#count<0>()", r["text"])
         # on the canvas: the item's label stays, a − on each item, the button on the left
         m = parse(text)
         g, idx = m.graph("Main"), ModuleIndex(m)
@@ -8903,7 +9171,7 @@ func Main() {
         # the triangle on the first Branch's `else`: its block joins the each block
         r = self.edit(src, "Main", op="toggle_flat", node="1.each.0")
         self.assertEqual(r["message"], "Flattened 1.each.0.else")
-        self.assertIn('    }.else\n    @note("Check 3")\n    exec Branch{pos=(1043, 20)}(\n',
+        self.assertIn('    }.else\n    @note("Check 3")\n    exec ~{(1043, 20)} Branch(\n',
                       r["text"])
         flat = r["text"]
         # the canvas puts `else` beside `in`, over a line, with the triangle pointing down
@@ -8929,15 +9197,15 @@ func Main() {
 
     def test_flatten_unwired_and_refused(self):
         text = ("wiret 1\nmodule m\n\nextern func host.Log(message: string)\n\nenum Mode {\n"
-                "  Idle\n}\n\nfunc Main() {\n  exec Entry{pos=(0, 0)}()\n"
-                "  exec Branch{pos=(200, 0)}().then -> {\n"
-                "    exec Call host.Log{pos=(400, 0)}(\n      .message <- \"a\"\n    )\n  }\n\n"
-                "  !exec Switch#<Mode>#cases<1>{pos=(0, 200)}().case[0] Mode::Idle -> {}\n\n"
-                "  !exec Sequence{pos=(0, 400)}()\n}\n")
+                "  Idle\n}\n\nfunc Main() {\n  exec ~{(0, 0)} Entry()\n"
+                "  exec ~{(200, 0)} Branch().then -> {\n"
+                "    exec ~{(400, 0)} Call host.Log(\n      .message <- \"a\",\n    )\n  }\n\n"
+                "  !exec ~{(0, 200)} Switch#<Mode>#cases<1>().case[0] Mode::Idle -> {}\n\n"
+                "  !exec ~{(0, 400)} Sequence()\n}\n")
         self.assertEqual(print_module(parse(text)), text)
         # nothing wired to `else`: flattened, it still ends the block as `}.else`
         r = self.edit(text, "Main", op="toggle_flat", node="1")
-        self.assertIn("  }.else\n\n  !exec Switch", r["text"])
+        self.assertIn("  }.else\n\n  !exec ~{(0, 200)} Switch", r["text"])
         self.assertEqual(print_module(parse(r["text"])), r["text"])
         # wiring something to it continues the block
         self.assertEqual(self.edit(r["text"], "Main", op="toggle_flat", node="1")["text"], text)
@@ -9106,9 +9374,9 @@ func Angle(a: quat, b: quat) -> (r: f32) {
   node entry = Entry()
   node ret = Return(
     .r <- Call std.quat.Angle(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
   )
 
   exec entry
@@ -9120,31 +9388,31 @@ func Arith(a: vec2, b: vec2) -> (sub: vec2, mul: vec2, div: vec2, min: vec2, max
   node entry = Entry()
   node ret = Return(
     .sub <- Sub#<vec2>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .mul <- Mul#<vec2>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .div <- Div#<vec2>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .min <- Min#<vec2>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .max <- Max#<vec2>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .neg <- Neg#<vec2>(
-      .value <- entry.a
-    )
+      .value <- entry.a,
+    ),
     .abs <- Abs#<vec2>(
-      .value <- entry.b
-    )
+      .value <- entry.b,
+    ),
   )
 
   exec entry
@@ -9157,11 +9425,11 @@ func Compose(a: quat, b: quat, v: vec3) -> (r: vec3) {
   node ret = Return(
     .r <- Call std.quat.Rotate(
       .q <- Mul#<quat>(
-        .a <- entry.a
-        .b <- entry.b
-      )
-      .v <- entry.v
-    )
+        .a <- entry.a,
+        .b <- entry.b,
+      ),
+      .v <- entry.v,
+    ),
   )
 
   exec entry
@@ -9173,14 +9441,14 @@ func Converts(v: vec3) -> (flat: vec2, up: vec3, text: string) {
   node entry = Entry()
   node ret = Return(
     .flat <- Convert#<vec3, vec2>(
-      .value <- entry.v
-    )
+      .value <- entry.v,
+    ),
     .up <- Convert#<vec2, vec3>(
-      .value <- (7, 8)
-    )
+      .value <- (7, 8),
+    ),
     .text <- Format "at {v}"(
-      .v <- entry.v
-    )
+      .v <- entry.v,
+    ),
   )
 
   exec entry
@@ -9191,16 +9459,16 @@ func Defaults() -> (body: Body, t: transform, q: quat, at: vec3) {
   node entry = Entry()
   node mk = New Mover()
   node ret = Return(
-    .body <- MakeStruct Body()
+    .body <- MakeStruct Body(),
     .t <- MakeStruct transform(
-      .translation <- (1, 0, 0)
-    )
+      .translation <- (1, 0, 0),
+    ),
     .q <- MapFind#<string, quat>(
-      .key <- "none"
-    ).value
+      .key <- "none",
+    ).value,
     .at <- GetField Mover.at(
-      .obj <- mk
-    )
+      .obj <- mk,
+    ),
   )
 
   exec entry
@@ -9212,21 +9480,21 @@ func Defaults() -> (body: Body, t: transform, q: quat, at: vec3) {
 func Fields(v: vec3, t: transform) -> (y: f32, moved: vec3, rot: quat, x: f32, z: f32) {
   node entry = Entry()
   node parts = BreakStruct vec3(
-    .obj <- entry.v
+    .obj <- entry.v,
   )
   node ret = Return(
     .y <- GetField vec3.y(
-      .obj <- entry.v
-    )
+      .obj <- entry.v,
+    ),
     .moved <- WithField vec3.z(
-      .obj <- entry.v
-      .value <- 9
-    )
+      .obj <- entry.v,
+      .value <- 9,
+    ),
     .rot <- GetField transform.rotation(
-      .obj <- entry.t
-    )
-    .x <- parts.x
-    .z <- parts.z
+      .obj <- entry.t,
+    ),
+    .x <- parts.x,
+    .z <- parts.z,
   )
 
   exec entry
@@ -9238,14 +9506,14 @@ func Keyed(v: vec3) -> (n: i32) {
 
   node entry = Entry()
   node put = MapSet#<vec3, i32> seen(
-    .key <- (1, 2, 3)
-    .value <- 42
+    .key <- (1, 2, 3),
+    .value <- 42,
   )
   node ret = Return(
     .n <- MapFind#<vec3, i32>(
-      .map <- GetLocal seen()
-      .key <- entry.v
-    ).value
+      .map <- GetLocal seen(),
+      .key <- entry.v,
+    ).value,
   )
 
   exec entry
@@ -9258,9 +9526,9 @@ func PerpDot(a: vec2, b: vec2) -> (r: f32) {
   node entry = Entry()
   node ret = Return(
     .r <- Call std.vec.PerpDot(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
   )
 
   exec entry
@@ -9272,10 +9540,10 @@ func Pick(c: bool) -> (r: vec3) {
   node entry = Entry()
   node ret = Return(
     .r <- Select#<vec3>(
-      .cond <- entry.c
-      .a <- GetVar Up()
-      .b <- (0, -1, 0)
-    )
+      .cond <- entry.c,
+      .a <- GetVar Up(),
+      .b <- (0, -1, 0),
+    ),
   )
 
   exec entry
@@ -9286,9 +9554,9 @@ func Place(p: vec3) -> (r: vec3) {
   node entry = Entry()
   node ret = Return(
     .r <- Call std.transform.Apply(
-      .t <- GetVar spawn()
-      .p <- entry.p
-    )
+      .t <- GetVar spawn(),
+      .p <- entry.p,
+    ),
   )
 
   exec entry
@@ -9300,14 +9568,14 @@ func QuatLib(q: quat) -> (conj: quat, inv: quat, norm: quat) {
   node entry = Entry()
   node ret = Return(
     .conj <- Call std.quat.Conjugate(
-      .q <- entry.q
-    )
+      .q <- entry.q,
+    ),
     .inv <- Call std.quat.Inverse(
-      .q <- entry.q
-    )
+      .q <- entry.q,
+    ),
     .norm <- Call std.quat.Normalize(
-      .q <- entry.q
-    )
+      .q <- entry.q,
+    ),
   )
 
   exec entry
@@ -9319,13 +9587,13 @@ func Same(a: vec3, b: vec3) -> (eq: bool, ne: bool) {
   node entry = Entry()
   node ret = Return(
     .eq <- Eq#<vec3>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .ne <- Ne#<vec3>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
   )
 
   exec entry
@@ -9336,10 +9604,10 @@ func Slerp(a: quat, b: quat, t: f32) -> (r: quat) {
   node entry = Entry()
   node ret = Return(
     .r <- Call std.quat.Slerp(
-      .a <- entry.a
-      .b <- entry.b
-      .t <- entry.t
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+      .t <- entry.t,
+    ),
   )
 
   exec entry
@@ -9351,12 +9619,12 @@ func Step(p: vec3, v: vec3, dt: f32) -> (r: vec3) {
   node entry = Entry()
   node ret = Return(
     .r <- Add#<vec3>(
-      .a <- entry.p
+      .a <- entry.p,
       .b <- Scale#<vec3>(
-        .v <- entry.v
-        .s <- entry.dt
-      )
-    )
+        .v <- entry.v,
+        .s <- entry.dt,
+      ),
+    ),
   )
 
   exec entry
@@ -9369,24 +9637,24 @@ func TLib(a: transform, b: transform, p: vec3) -> (both: vec3, back: vec3, dir: 
   node ret = Return(
     .both <- Call std.transform.Apply(
       .t <- Mul#<transform>(
-        .a <- entry.a
-        .b <- entry.b
-      )
-      .p <- entry.p
-    )
+        .a <- entry.a,
+        .b <- entry.b,
+      ),
+      .p <- entry.p,
+    ),
     .back <- Call std.transform.Apply(
       .t <- Call std.transform.Inverse(
-        .t <- entry.a
-      )
+        .t <- entry.a,
+      ),
       .p <- Call std.transform.Apply(
-        .t <- entry.a
-        .p <- entry.p
-      )
-    )
+        .t <- entry.a,
+        .p <- entry.p,
+      ),
+    ),
     .dir <- Call std.transform.ApplyVector(
-      .t <- entry.a
-      .v <- entry.p
-    )
+      .t <- entry.a,
+      .v <- entry.p,
+    ),
   )
 
   exec entry
@@ -9398,11 +9666,11 @@ func Turn(axis: vec3, angle: f32, v: vec3) -> (r: vec3) {
   node ret = Return(
     .r <- Call std.quat.Rotate(
       .q <- Call std.quat.FromAxisAngle(
-        .axis <- entry.axis
-        .angle <- entry.angle
-      )
-      .v <- entry.v
-    )
+        .axis <- entry.axis,
+        .angle <- entry.angle,
+      ),
+      .v <- entry.v,
+    ),
   )
 
   exec entry
@@ -9414,32 +9682,32 @@ func VecLib(a: vec3, b: vec3) -> (dot: f32, cross: vec3, len: f32, dist: f32, no
   node entry = Entry()
   node ret = Return(
     .dot <- Call std.vec.Dot#<vec3>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .cross <- Call std.vec.Cross(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .len <- Call std.vec.Length#<vec3>(
-      .v <- entry.a
-    )
+      .v <- entry.a,
+    ),
     .dist <- Call std.vec.Distance#<vec3>(
-      .a <- entry.a
-      .b <- entry.b
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+    ),
     .norm <- Call std.vec.Normalize#<vec3>(
-      .v <- entry.a
-    )
+      .v <- entry.a,
+    ),
     .lerp <- Call std.vec.Lerp#<vec3>(
-      .a <- entry.a
-      .b <- entry.b
-      .t <- 0.25
-    )
+      .a <- entry.a,
+      .b <- entry.b,
+      .t <- 0.25,
+    ),
     .refl <- Call std.vec.Reflect#<vec3>(
-      .v <- entry.a
-      .n <- GetVar Up()
-    )
+      .v <- entry.a,
+      .n <- GetVar Up(),
+    ),
   )
 
   exec entry
@@ -9610,18 +9878,18 @@ class LaneTypeTests(unittest.TestCase):
         for kind in ("Add#<quat>", "Rem#<vec3>", "Lt#<vec3>", "Div#<transform>"):
             with self.subTest(kind=kind):
                 self.assertIn("E0110", c(f"@pure\nfunc F(a: quat) -> (r: bool) = Eq#<bool>(\n"
-                                         f"  .a <- {kind}(\n    .a <- a,\n    .b <- a,\n  ),\n"
+                                         f"  .a <- {kind}(\n    .a <- it.a,\n    .b <- it.a,\n  ),\n"
                                          f"  .b <- true,\n)\n"))
         self.assertIn("E0110", c("@pure\nfunc F(a: quat) -> (r: quat) = Scale#<quat>(\n"
-                                 "  .v <- a,\n  .s <- 2,\n)\n"))
+                                 "  .v <- it.a,\n  .s <- 2,\n)\n"))
         self.assertIn("E0110", c("@pure\nfunc F() -> (r: vec3) = Add#<vec3>(\n"
                                  "  .a <- (1, 2),\n  .b <- (1, 2, 3),\n)\n"))
         self.assertIn("E0502", c("@pure\nfunc F(a: vec3) -> (r: f32) = Call std.vec.Dot(\n"
-                                 "  .a <- a,\n  .b <- a,\n)\n"))
+                                 "  .a <- it.a,\n  .b <- it.a,\n)\n"))
         self.assertIn("E0110", c("@pure\nfunc F(a: quat) -> (r: vec3) = Convert#<quat, vec3>(\n"
-                                 "  .value <- a,\n)\n"))
+                                 "  .value <- it.a,\n)\n"))
         self.assertIn("E0501", c("func F(a: vec3) {\n  exec Entry()\n  exec SetField vec3.x(\n"
-                                 "    .obj <- a\n    .value <- 1\n  )\n}\n"))
+                                 "    .obj <- it.a,\n    .value <- 1,\n  )\n}\n"))
         with self.assertRaises(ParseError):
             parse(module('const A: vec3 = (0, "1", 0)\n', macros=False))
 
@@ -9640,19 +9908,19 @@ class TextChangesTests(unittest.TestCase):
     def setUp(self):
         from wiret.textchanges import changes
         self.changes = changes
-        self.text = "func Main() {\n  exec Entry{pos=(0, 0)}()\n  exec Call host.Log{pos=(200, 0)}(\n" \
-                    "    .message <- \"Hi\"\n  )\n}\n"
+        self.text = "func Main() {\n  exec ~{(0, 0)} Entry()\n  exec ~{(200, 0)} Call host.Log(\n" \
+                    "    .message <- \"Hi\",\n  )\n}\n"
 
     def test_changed_number_is_shown_whole(self):
         new = self.text.replace("(200, 0)", "(220, 40)")
-        self.assertEqual(self.changes(self.text, new), {"lines": [3], "spans": [[3, 26, 33]]})
+        self.assertEqual(self.changes(self.text, new), {"lines": [3], "spans": [[3, 10, 17]]})
 
     def test_inserted_line_is_marked_without_its_indent(self):
-        new = self.text.replace('"Hi"\n', '"Hi"\n    .level <- 2\n')
-        self.assertEqual(self.changes(self.text, new), {"lines": [5], "spans": [[5, 4, 15]]})
+        new = self.text.replace('"Hi",\n', '"Hi",\n    .level <- 2,\n')
+        self.assertEqual(self.changes(self.text, new), {"lines": [5], "spans": [[5, 4, 16]]})
 
     def test_deleted_lines_mark_where_they_were(self):
-        new = self.text.replace('    .message <- "Hi"\n', "")
+        new = self.text.replace('    .message <- "Hi",\n', "")
         self.assertEqual(self.changes(self.text, new), {"lines": [4], "spans": []})
 
     def test_no_change(self):

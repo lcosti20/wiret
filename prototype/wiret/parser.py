@@ -9,11 +9,14 @@ from .model import (Attr, Binding, Box, Class, Comment, Dispatcher, IfaceMethod,
                     NODE_GENERICS, Param, PinRef, Place, SEMANTIC_ATTRS, Struct, Use, Var)
 
 KEYWORDS = set("wiret module use extern const var local enum struct interface class impl macro "
-               "func event dispatcher node state exec goto box self".split())
+               "func event dispatcher node state exec goto pres self it".split())
 # Keywords are contextual (section 2.1): each is a keyword only where a statement of its kind
 # can start, so `size`, `state` or `func` is a fine name for a field, pin, local or node. Only
 # these words can never be a name, since they are values wherever a value can stand.
 RESERVED = {"true", "false", "null"}
+# `it` holds the output pins captured by the enclosing blocks and, at the top of a graph, its
+# parameters (section 2.3); it is never a node's name.
+IT = "it"
 
 UNSUPPORTED_ITEMS = set()
 
@@ -22,8 +25,11 @@ INT_TYPES = {"i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64"}
 GENERICS_HINT = ("type arguments are written with '#<', as in Add#<i32> or array#<i32>")
 FLOW_HINT = ("the 'flow' block was removed: write the nodes as 'exec' statements in the order "
              "they run (section 2.3)")
-LAYOUT_HINT = ("the 'layout' block was removed: write a node's position in its attribute block, "
-               "'Kind{pos=(x, y)}(...)', and its notes as @note(\"...\") lines above it")
+LAYOUT_HINT = ("the 'layout' block was removed: write a node's position in its metadata block, "
+               "'~{(x, y)} Kind(...)', and its notes as @note(\"...\") lines above it")
+META_HINT = ("a node's metadata block is written before its kind, with its position first: "
+             "'~{(x, y), label=\"...\"} Kind(...)'")
+BOX_HINT = ("a box is a presentation node now: 'pres ~{(x, y), size=(w, h), title=\"...\"} Box()'")
 
 
 class ParseError(Exception):
@@ -97,7 +103,7 @@ def lex(text: str):
         elif text.startswith(("->", "<-", "::"), i):
             toks.append(Tok("punct", text[i:i + 2], line, col))
             i += 2
-        elif c in "(){}[]<>,:=.@#!|":
+        elif c in "(){}[]<>,:=.@#!|~":
             toks.append(Tok("punct", c, line, col))
             i += 1
         else:
@@ -147,6 +153,7 @@ class _Body:
         self.named = {}          # name -> Node, from `node` statements
         self.placed = set()      # ids of nodes that have their one exec point
         self.bare = []           # (PinRef, name, token): bare names resolved at the end
+        self.its = []            # (PinRef, name, token): `it.name` read at the top level
         self.gotos = []          # (source node, source pin, name, pin, token, comment, scope)
         self.regions = 0         # `!` statements numbered so far
         self.boxes = 0
@@ -269,8 +276,11 @@ class Parser:
             if name in NODE_GENERICS:
                 raise ParseError(f"'@{name}' is a named generic argument now, written after the "
                                  f"node's kind: '#{name}<...>'", t.line, t.col)
-            a = Attr(name, self.attr_args() if self.at_p("(") else None)
-            (attrs if name in SEMANTIC_ATTRS else meta).append(a)
+            if name == "attach":
+                meta.append(self.attachment(t))
+            else:
+                a = Attr(name, self.attr_args() if self.at_p("(") else None)
+                (attrs if name in SEMANTIC_ATTRS else meta).append(a)
             if lines and self.at("nl"):
                 self.next()
                 if self.at("nl") or self.at_p("}") or self.at("eof"):
@@ -279,6 +289,69 @@ class Parser:
             if self.at_p("#") and self.at_p("[", 1):
                 self.error("decorators are written @name(...), not #[...]")
         return meta, attrs
+
+    def attachment(self, at: Tok) -> Attr:
+        """`@attach(Note(.message <- "..."))`: an attachable presentation node fixed to what
+        follows (section 2.4). A Note is the only one, and `@note("...")` is its shorthand, so
+        it is kept as that note."""
+        if not self.at_p("("):
+            raise ParseError("@attach takes the node it attaches, as in "
+                             "'@attach(Note(.message <- \"...\"))'", at.line, at.col)
+        self.next()
+        self.skip_nl()
+        kt = self.peek()
+        kind = self.ident("an attachable node, Note(...)")
+        if kind != "Note":
+            raise ParseError(f"'{kind}' cannot be attached; only a Note can, as in "
+                             f"'@attach(Note(.message <- \"...\"))'", kt.line, kt.col)
+        props = self.pres_inputs(kind, ("message", "detached"))
+        self.skip_nl()
+        self.expect_p(")")
+        text = props.get("message")
+        if text is None:
+            raise ParseError("an attached Note needs its text, '.message <- \"...\"'",
+                             kt.line, kt.col)
+        args = [(None, text)]
+        if "detached" in props:
+            args.append(("detached", props["detached"]))
+        return Attr("note", args)
+
+    def pres_inputs(self, kind: str, pins: tuple) -> dict:
+        """The inputs of a presentation node, `(.message <- "...", ...)`: literals only, since
+        it executes nothing and has no data (section 2.3)."""
+        self.expect_p("(")
+        out = {}
+        self.skip_nl()
+        while not self.at_p(")"):
+            if not self.at_p("."):
+                self.error("expected an input, '.pin <- value', or ')'")
+            self.next()
+            pt = self.peek()
+            pin = self.ident("pin name")
+            if pin not in pins:
+                raise ParseError(f"{kind} has no input '{pin}'; it takes "
+                                 f"{', '.join('.' + p for p in pins)}", pt.line, pt.col)
+            self.expect_p("<-")
+            self.skip_nl()
+            vt = self.peek()
+            v = self.literal()
+            if v.kind != "string":
+                raise ParseError(f"{kind}'s '.{pin}' is text, written in quotes", vt.line, vt.col)
+            out[pin] = v
+            self.input_sep()
+        self.next()
+        return out
+
+    def input_sep(self):
+        """After an input: a comma, and then the next input or `)`. A comma follows every
+        input, the last one too or not (section 2.3)."""
+        if self.at_p(","):
+            self.next()
+            self.skip_nl()
+            return
+        self.skip_nl()
+        if not self.at_p(")"):
+            self.error("expected ',' after an input; inputs are separated by commas")
 
     def no_trailing(self):
         if self.at_p("@"):
@@ -842,16 +915,19 @@ class Parser:
         parameter) and goto targets."""
         g = st.g
         entry = next((n.id for n in g.nodes if n.kind == "Entry"), None)
-        params = {p.name for p in g.params} | ({"self"} if g.receiver else set())
+        params = it_params(g)
         for ref, name, tok in st.bare:
-            if name in st.named:
-                ref.node, ref.pin = name, None
-                self.defaults.append((g.name, ref, None, tok))
-            elif name in params and entry is not None:
+            if name not in st.named and name in params:
+                raise ParseError(f"'{name}' is a parameter: read it as 'it.{name}', or its "
+                                 f"local's current value with 'GetLocal {name}()'",
+                                 tok.line, tok.col)
+            # a named node, or kept as written; the checker reports it (E0101)
+            ref.node, ref.pin = name, None
+            self.defaults.append((g.name, ref, None, tok))
+        for ref, name, tok in st.its:
+            if name in params and entry is not None:
                 ref.node, ref.pin = entry, name
-            else:                         # kept as written; the checker reports it (E0101)
-                ref.node, ref.pin = name, None
-                self.defaults.append((g.name, ref, None, tok))
+            # else kept as `it.name`, which names no node; the checker reports it (E0101)
         for src, pin, name, tpin, tok, cm in st.gotos:
             # a target that names no node is kept as written; the checker reports it (E0101)
             src.execs.append(ExecOut(pin, name, tpin, comment=cm))
@@ -877,7 +953,12 @@ class Parser:
                 if not top:
                     self.error("a local is declared at the top of the function")
                 self.next()
+                lt = self.peek()
                 name = self.ident()
+                if t.value == "local" and g.kind != "macro" and \
+                        name in {p.name for p in g.params + g.result_list}:
+                    raise ParseError(f"'{name}' is already a local: a function's parameters "
+                                     f"and results are its locals (section 2.3)", lt.line, lt.col)
                 self.expect_p(":")
                 ty = self.type()
                 default = None
@@ -888,13 +969,14 @@ class Parser:
                     Local(name, ty, default, attrs, meta, cm))
                 self.end_stmt()
             elif self.at_kw("box") and self.at_p("{", 1):
+                self.error(BOX_HINT)
+            elif self.at_kw("pres") and (self.at_p("~", 1) or self.at("id", k=1)):
                 if not top:
-                    self.error("a box is declared at the top of the function")
+                    self.error("a presentation node is declared at the top of the function")
                 if attrs:
-                    self.error(f"a box takes no @{attrs[0].name}")
+                    self.error(f"a presentation node takes no @{attrs[0].name}")
                 self.next()
-                props = self.attr_block()
-                g.boxes.append(self.make_box(st, props, meta, t))
+                g.boxes.append(self.pres_node(st, meta, t))
                 self.end_stmt()
             elif self.at_kw("node") and self.at("id", k=1) and self.at_p("=", 2):
                 if not top or region:
@@ -905,6 +987,8 @@ class Parser:
                 name = self.ident("node name")
                 if name in st.named:
                     raise ParseError(f"two nodes are named '{name}'", nt.line, nt.col)
+                if name in (IT, "self"):
+                    raise ParseError(f"'{name}' cannot name a node", nt.line, nt.col)
                 self.expect_p("=")
                 at = len(self.anchors)
                 self.anchors.append((self.i, ("node", g.name, name)))
@@ -934,9 +1018,17 @@ class Parser:
                     self.next()
                     tpin = self.ident("exec input")
                 src = g.node(cur[0])
-                bound = self.lookup(scope, name)
-                if bound is not None and tpin is None:
+                if name == IT:
+                    # `goto it.break`: an exec input captured by an enclosing block
+                    bound = self.lookup(scope, tpin)
+                    if bound is None:
+                        raise ParseError(f"no enclosing block captures '{tpin}'",
+                                         nt.line, nt.col)
                     src.execs.append(ExecOut(cur[1], bound[0], bound[1], comment=cm))
+                elif tpin is None and self.lookup(scope, name) is not None \
+                        and name not in st.named:
+                    raise ParseError(f"'{name}' is a captured exec input: write "
+                                     f"'goto it.{name}'", nt.line, nt.col)
                 else:
                     st.gotos.append((src, cur[1], name, tpin, nt, cm))
                 cur = None
@@ -1004,7 +1096,8 @@ class Parser:
         g = st.g
         named_ref = self.at("id") and not (
             self.at_p("(", 1) or self.at_p("{", 1) or self.at_p("#", 1) or self.at("id", k=1)
-            or self.at("str", k=1) or self.at_p("<", 1) or self.at_p("::", 1))
+            or self.at("str", k=1) or self.at_p("<", 1) or self.at_p("::", 1)
+            or self.at_p("~", 1))
         if named_ref:
             nt = self.next()
             x = st.named.get(nt.value)
@@ -1033,75 +1126,161 @@ class Parser:
         if cur is not None:
             g.node(cur[0]).execs.append(ExecOut(cur[1], x.id))
         outs = False
+        if self.at_p("|") or self.at_p("->"):
+            # `Kind(...)|.pin, ...| -> { ... }`: the block of a node's one exec output, which
+            # captures its data outputs for the statements that follow (section 2.3)
+            self.output_block(st, x, None, scope)
+            x.flat, x.flat_pin = False, None
+            return None
         while self.at_p("."):
             self.next()
             pt = self.peek()
             pin = self.pin_name("exec output")
             nt = self.peek()
             if self.at_p("(") and nt.line == pt.line and nt.col == pt.col + len(pin):
-                self.error(f"an exec output's block binds names between bars: "
-                           f"'.{pin}|name, ...| -> {{ ... }}'")
+                self.error(f"an exec output's block captures pins between bars: "
+                           f"'.{pin}|.name, ...| -> {{ ... }}'")
             if not (self.at_p("|") or self.at_p("->") or self.at_p("<-") or self.at_p("}")
                     or self.at("nl") or self.at("eof")):
                 # the output's value: the node's input of the same name (section 2.3)
                 val, inline = self.input_value(f"{x.id}.{pin}", scope)
                 x.bindings.append(Binding(pin, val))
                 g.nodes.extend(inline)
-            names = []
-            if self.at_p("|"):
-                self.next()
-                while not self.at_p("|"):
-                    names.append(self.ident("output or exec input name"))
-                    if self.at_p(","):
-                        self.next()
-                    elif not self.at_p("|"):
-                        self.error("expected ',' or '|'")
-                self.next()
-            if not self.at_p("->"):
-                if names:
-                    self.error(f"'.{pin}' continues in this block, so it binds no names; "
-                               f"write '.{pin}|{', '.join(names)}| -> {{ ... }}'")
+            if not (self.at_p("|") or self.at_p("->")):
                 if not self.at("nl") and not self.at_p("}"):
                     self.error(f"expected '-> {{' after '.{pin}', or the end of the line to "
                                f"continue from it in this block")
                 x.flat, x.flat_pin = True, pin
                 return x.id, pin
-            self.next()
-            self.expect_p("{")
-            self.skip_nl()
-            bound = {n: (x.id, n) for n in names}
-            self.block(st, f"{x.id}.{pin}.", (x.id, pin), scope + [bound], top=False,
-                       region=False)
-            self.next()
+            self.output_block(st, x, pin, scope)
             outs = True
         if outs:
             x.flat, x.flat_pin = False, None
             return None
         return x.id, None
 
-    def make_box(self, st: _Body, props: list, meta: list, tok) -> Box:
-        """`box {title="...", pos=(x, y), size=(w, h), ...}`: a visual frame. It holds no
-        list of members: moving it moves the nodes that lie inside it (section 2.3)."""
+    def captures(self, x: Node) -> list:
+        """`|.pin, .pin as alias, ...|`: the output pins (and other exec inputs) of `x` that a
+        block captures into `it`, each by its name or its alias. Returns [(pin, name, tok)]."""
+        self.expect_p("|")
+        out = []
+        while not self.at_p("|"):
+            t = self.peek()
+            if self.at("id"):
+                name = self.peek().value
+                raise ParseError(f"a captured pin is written with its dot, '.{name}', since it "
+                                 f"is a pin and not a positional argument", t.line, t.col)
+            self.expect_p(".")
+            pt = self.peek()
+            pin = self.pin_name("output pin or exec input name")
+            name = pin
+            if self.at_kw("as"):
+                self.next()
+                at = self.peek()
+                name = self.ident("alias")
+                if name in RESERVED or name == IT:
+                    raise ParseError(f"'{name}' cannot be an alias", at.line, at.col)
+                x.aliases[pin] = name
+            elif "[" in pin:
+                raise ParseError(f"'{pin}' is not a name in 'it'; give it an alias, "
+                                 f"'.{pin} as name'", pt.line, pt.col)
+            out.append((pin, name, pt))
+            if self.at_p(","):
+                self.next()
+            elif not self.at_p("|"):
+                self.error("expected ',' or '|'")
+        self.next()
+        return out
+
+    def output_block(self, st: _Body, x: Node, pin, scope: list):
+        """`[|captures|] -> { ... }` after exec output `pin` of `x` (None: its one output)."""
+        caps = self.captures(x) if self.at_p("|") else []
+        if not self.at_p("->"):
+            what = f".{pin}" if pin else "the node"
+            self.error(f"captures go before a block: '{what}|...| -> {{ ... }}'")
+        self.next()
+        self.expect_p("{")
+        self.skip_nl()
+        seen = set(it_params(st.g))
+        for names in scope:
+            seen |= set(names)
+        bound = {}
+        for p, name, t in caps:
+            if name in seen or name in bound:
+                raise ParseError(f"'it' already holds a pin named '{name}'; give this one an "
+                                 f"alias, '.{p} as {name}_1'", t.line, t.col)
+            bound[name] = (x.id, p)
+        prefix = f"{x.id}.{pin or 'then'}."
+        self.block(st, prefix, (x.id, pin), scope + [bound], top=False, region=False)
+        self.next()
+
+    def pres_node(self, st: _Body, meta: list, tok) -> Box:
+        """`pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <- "...")`: a
+        presentation node, which changes how the graph is shown and runs nothing (section
+        2.3). A Box is a frame with no list of members: moving it moves the nodes that lie
+        inside it. A Note is text on the canvas."""
+        if not self.at_p("~"):
+            self.error("a presentation node needs its metadata block, with its position first: "
+                       "'pres ~{(x, y), size=(w, h)} Box()'")
+        mt = self.peek()
+        pos, props = self.meta_block()
+        kt = self.peek()
+        kind = self.ident("presentation node kind, Box or Note")
+        if kind not in ("Box", "Note"):
+            raise ParseError(f"'{kind}' is no presentation node; 'pres' declares a Box or a Note",
+                             kt.line, kt.col)
+        if pos is None:
+            raise ParseError(f"a {kind} needs its position, '~{{(x, y), ...}} {kind}(...)'",
+                             mt.line, mt.col)
+        inputs = self.pres_inputs(kind, ("message",) if kind == "Note" else ())
         d = dict(props)
-        pos, size, title = d.get("pos"), d.get("size"), d.get("title")
-        if not _int_pair(pos) or not _int_pair(size):
-            raise ParseError("a box needs pos=(x, y) and size=(w, h)", tok.line, tok.col)
-        rest = [(k, v) for k, v in props if k not in ("pos", "size", "title")]
-        b = Box(f"box.{st.boxes}", pos.value[0].value, pos.value[1].value, rest,
+        size, title = d.pop("size", None), d.pop("title", None)
+        if kind == "Box" and not _int_pair(size):
+            raise ParseError("a Box needs its size, '~{(x, y), size=(w, h)} Box()'",
+                             mt.line, mt.col)
+        if kind == "Note" and "message" not in inputs:
+            raise ParseError("a Note needs its text, 'Note(.message <- \"...\")'", kt.line, kt.col)
+        if size is not None and not _int_pair(size):
+            raise ParseError("a size is two integers, size=(w, h)", mt.line, mt.col)
+        rest = [(k, v) for k, v in props if k not in ("size", "title")]
+        b = Box(f"box.{st.boxes}", pos[0], pos[1], rest,
                 title=title.value if title is not None and title.kind == "string" else "",
-                w=size.value[0].value, h=size.value[1].value, meta=meta)
+                meta=meta, kind=kind,
+                text=inputs["message"].value if "message" in inputs else "")
+        if size is not None:
+            b.w, b.h = size.value[0].value, size.value[1].value
+        elif kind == "Note":
+            b.w, b.h = 0, 0                 # sized to its text
         st.boxes += 1
         return b
 
-    def attr_block(self) -> list:
-        """`{key=value, ...}`: a node's or box's attributes, for display only (section 2.3)."""
+    def meta_block(self):
+        """`~{(x, y), key=value, ...}`: a node's metadata, for display only (section 2.3). Its
+        first slot is the position; the rest are attributes. Returns ((x, y) or None, attrs)."""
+        self.expect_p("~")
         self.expect_p("{")
-        out = []
+        out, pos = [], None
         self.skip_nl()
+        if self.at_p("("):
+            pt = self.peek()
+            v = self.value()
+            if not _int_pair(v):
+                raise ParseError("a position is two integers, ~{(x, y)}", pt.line, pt.col)
+            pos = (v.value[0].value, v.value[1].value)
+            self.skip_nl()
+            if self.at_p(","):
+                self.next()
+                self.skip_nl()
+            elif not self.at_p("}"):
+                self.error("expected ',' or '}'")
         while not self.at_p("}"):
             if not self.at("id"):
                 self.error("expected an attribute, 'name=value'")
+            kt = self.peek()
             k = self.qname()
+            if k == "pos":
+                raise ParseError("the position is the metadata block's first slot, written "
+                                 "without 'pos=': '~{(x, y)}'", kt.line, kt.col)
             self.expect_p("=")
             out.append((k, self.value()))
             nl = self.skip_nl()
@@ -1111,11 +1290,20 @@ class Parser:
             elif not self.at_p("}") and not nl:
                 self.error("expected ',' or '}'")
         self.next()
-        return out
+        return pos, out
 
     def node_expr(self, nid: str, scope: list) -> list:
-        """`Kind [symbol][#<targs>][#name<args>...][{attrs}](inputs)`: a node with the given
-        id, then the nodes written inline in its inputs."""
+        """`[~{(x, y), attrs}] Kind [symbol][#<targs>][#name<args>...](inputs)`: a node with
+        the given id, then the nodes written inline in its inputs."""
+        place = None
+        if self.at_p("~"):
+            mt = self.peek()
+            pos, props = self.meta_block()
+            if pos is None and props:
+                raise ParseError("a node's metadata block starts with its position, "
+                                 "'~{(x, y), ...}'", mt.line, mt.col)
+            if pos is not None:
+                place = Place(nid, pos[0], pos[1], props)
         kt = self.peek()
         kind = self.ident("node kind")
         n = Node(nid, kind)
@@ -1148,19 +1336,9 @@ class Parser:
             self.next()
             n.attrs.append(Attr(name, args))
         if self.at_p("{"):
-            at = self.peek()
-            props = self.attr_block()
-            pos = dict(props).get("pos")
-            rest = [(k, v) for k, v in props if k != "pos"]
-            if pos is None:
-                if rest:
-                    raise ParseError("a node's attribute block needs its position, pos=(x, y)",
-                                     at.line, at.col)
-            elif not _int_pair(pos):
-                raise ParseError("a position is two integers, pos=(x, y)", at.line, at.col)
-            else:
-                self.body_state.g.places.append(
-                    Place(nid, pos.value[0].value, pos.value[1].value, rest))
+            self.error(META_HINT)
+        if place is not None:
+            self.body_state.g.places.append(place)
         if not self.at_p("("):
             j = self.i
             while self.toks[j].kind == "nl":
@@ -1192,33 +1370,33 @@ class Parser:
                 inline[0].attrs[:0] = attrs
             n.bindings.append(Binding(pin, val, cm))
             out.extend(inline)
-            nl = self.skip_nl()
-            if self.at_p(","):
-                self.next()
-                self.skip_nl()
-            elif not self.at_p(")") and not nl:
-                self.error("expected ',', a new line or ')' after an input")
+            self.input_sep()
         self.next()
         return out
 
     def input_value(self, path: str, scope: list):
-        """The value bound to an input: a literal, an enum value, a name (bound by an exec
-        output's block, a named node, or a parameter), `name.pin`, or a node written inline,
-        `Kind(...)[.pin]`, which gets the id `path`. Returns (value, inline nodes)."""
+        """The value bound to an input: a literal, an enum value, `it.pin` (an output pin
+        captured by an enclosing block, or a parameter), a named node's `name` or
+        `name.pin`, or a node written inline, `[~{...}] Kind(...)[.pin]`, which gets the id
+        `path`. Returns (value, inline nodes)."""
         t = self.peek()
         if t.kind == "id" and self.at_p("::", 1) and self.at("id", k=2):
             return self.enum_value(), []
-        if t.kind == "id" and t.value not in RESERVED:
-            if self.at_p(".", 1) and self.at("id", k=2):
+        if t.kind == "id" and t.value == IT and self.at_p(".", 1):
+            self.next()
+            self.next()
+            return self.it_ref(scope), []
+        if self.at_p("~") or (t.kind == "id" and t.value not in RESERVED):
+            if t.kind == "id" and self.at_p(".", 1) and self.at("id", k=2):
                 self.next()
                 self.next()
                 return PinRef(t.value, self.ident("pin name")), []
-            if not (self.at_p("(", 1) or self.at_p("#", 1) or self.at_p("{", 1) or self.at_p("<", 1)
-                    or self.at_p("::", 1) or self.at("id", k=1) or self.at("str", k=1)):
+            if t.kind == "id" and not (
+                    self.at_p("(", 1) or self.at_p("#", 1) or self.at_p("{", 1)
+                    or self.at_p("<", 1) or self.at_p("::", 1) or self.at("id", k=1)
+                    or self.at("str", k=1)):
                 self.next()
-                bound = self.lookup(scope, t.value)
-                if bound is not None:
-                    return PinRef(*bound), []
+                self.bare_name(t, scope)
                 ref = PinRef(t.value, None)
                 self.body_state.bare.append((ref, t.value, t))
                 return ref, []
@@ -1231,6 +1409,34 @@ class Parser:
             self.next()
             return PinRef(path, self.ident("pin name")), inline
         return self.literal(), []
+
+    def it_ref(self, scope: list) -> PinRef:
+        """`it.name`, after `it.`: a pin captured by an enclosing block, by its alias or its
+        name, else a parameter, which is a pin of the graph's Entry (resolved at the end)."""
+        t = self.peek()
+        name = self.pin_name("captured pin or parameter name")
+        bound = self.lookup(scope, name)
+        if bound is not None:
+            return PinRef(*bound)
+        ref = PinRef(IT, name)
+        self.body_state.its.append((ref, name, t))
+        return ref
+
+    def bare_name(self, t: Tok, scope: list):
+        """A bare name is a named node. A captured pin or a parameter is read through `it`."""
+        if t.value == "self":
+            raise ParseError("'self' is a parameter: read it as 'it.self'", t.line, t.col)
+        if t.value == IT:
+            raise ParseError("'it' holds the captured pins and parameters: read one as "
+                             "'it.name'", t.line, t.col)
+        if t.value not in self.body_state.named and self.lookup(scope, t.value) is not None:
+            raise ParseError(f"'{t.value}' is a captured pin: read it as 'it.{t.value}'",
+                             t.line, t.col)
+
+def it_params(g: Graph) -> set:
+    """The names a graph's parameters have in `it` at its top: its data parameters, and
+    `self` in an instance method (section 2.3)."""
+    return {p.name for p in g.params if p.type != "exec"} | ({"self"} if g.receiver else set())
 
 
 def _int_pair(v) -> bool:

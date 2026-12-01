@@ -138,12 +138,12 @@ An `exec` statement places a node on the path that control follows. Each `exec` 
 
 ```
 func Main() {
-  exec Entry{pos=(0, 0)}()
-  exec Call host.Log{pos=(220, 0)}(
-    .message <- "Hello!"
+  exec ~{(0, 0)} Entry()
+  exec ~{(220, 0)} Call host.Log(
+    .message <- "Hello!",
   )
-  exec Call host.Log{pos=(489, 0)}(
-    .message <- "Programs run one step at a time."
+  exec ~{(489, 0)} Call host.Log(
+    .message <- "Programs run one step at a time.",
   )
 }
 ```
@@ -152,14 +152,14 @@ A node with **several exec outputs** (`Branch`, `Switch`, `Sequence`, `Try`, a l
 
 ```
 exec Branch(
-  .cond <- is_adult
+  .cond <- it.is_adult,
 ).then -> {
   exec Call host.Log(
-    .message <- "an adult"
+    .message <- "an adult",
   )
 }.else -> {
   exec Call host.Log(
-    .message <- "a child"
+    .message <- "a child",
   )
 }
 ```
@@ -183,22 +183,22 @@ func SayHiTenTimes() {
   local count: i32 = 0
 
   node say_hi = Call host.Log(
-    .message <- "Hi!"
+    .message <- "Hi!",
   )
 
   exec Entry()
   exec say_hi
   exec SetLocal count(
     .value <- Add#<i32>(
-      .a <- GetLocal count()
-      .b <- 1
-    )
+      .a <- GetLocal count(),
+      .b <- 1,
+    ),
   )
   exec Branch(
     .cond <- Ge#<i32>(
-      .a <- GetLocal count()
-      .b <- 10
-    )
+      .a <- GetLocal count(),
+      .b <- 10,
+    ),
   ).then -> {
     exec Return()
   }.else
@@ -215,11 +215,11 @@ An input has exactly one source, so read backwards from the inputs the data wire
 ```
 exec Call host.Log(
   .message <- Call std.string.Concat(
-    .a <- "Your score is "
+    .a <- "Your score is ",
     .b <- Convert#<i32, string>(
-      .value <- GetLocal score()
-    )
-  )
+      .value <- GetLocal score(),
+    ),
+  ),
 )
 ```
 
@@ -242,18 +242,18 @@ func Main() {
   exec Entry()                               // 0
   exec Try().body -> {                       // 1
     exec Call CheckAge(                      // 1.body.0
-      .age <- -3
+      .age <- -3,
     )
-  }.fault|message| -> {
+  }.fault|.message| -> {
     exec Call host.Log(                      // 1.fault.0
-      .message <- Call std.string.Concat(    // 1.fault.0.message
-        .a <- "Oops: "
-        .b <- message
-      )
+      .message <- Call std.string.Concat(    // 1.fault.0.message,
+        .a <- "Oops: ",
+        .b <- it.message,
+      ),
     )
   }.then
   exec Call host.Log(                        // 2
-    .message <- "Still running!"
+    .message <- "Still running!",
   )
 }
 ```
@@ -266,21 +266,21 @@ Code that nothing reaches is kept, after a `!`, at the end of the body. It must 
 
 ```
 @note("This node is declared but its exec input is not wired.")
-!exec Call host.Log{pos=(220, 0)}(
-  .message <- "Hello!"
+!exec ~{(220, 0)} Call host.Log(
+  .message <- "Hello!",
 )
 
 !{
   @note("These are wired to each other, but not to Entry, so they never run.")
-  exec Call host.Log{pos=(220, 100)}(
-    .message <- "Hello!"
+  exec ~{(220, 100)} Call host.Log(
+    .message <- "Hello!",
   )
-  exec Call host.Log{pos=(489, 100)}(
-    .message <- "Programs run one step at a time."
+  exec ~{(489, 100)} Call host.Log(
+    .message <- "Programs run one step at a time.",
   )
 }
 
-!Add#<i32>{pos=(300, 300)}()
+!~{(300, 300)} Add#<i32>()
 ```
 
 - `!exec` holds one node with exec pins that nothing runs, such as a node just added in an editor; its outputs' blocks may follow it.
@@ -321,10 +321,10 @@ A `func` outside a class with exactly one result may be written `= value` instea
 @pure
 func Clamp01(v: f32) -> (result: f32) = Min#<f32>(
   .a <- Max#<f32>(
-    .a <- v
-    .b <- 0.0
-  )
-  .b <- 1.0
+    .a <- it.v,
+    .b <- 0.0,
+  ),
+  .b <- 1.0,
 )
 ```
 
@@ -389,9 +389,9 @@ exec Entry()
 @note("Store the new health once: pure nodes are re-evaluated per consumer (section 4.3).")
 exec SetLocal new_hp(
   .value <- Sub#<i32>(
-    .a <- hp
-    .b <- amount
-  )
+    .a <- hp,
+    .b <- it.amount,
+  ),
 )
 ```
 
@@ -459,48 +459,48 @@ class Player {
   func TakeDamage(self, amount: i32) -> (died: bool) {
     local new_hp: i32
 
-    node hp = GetLocal new_hp{pos=(480, 120)}()
+    node hp = ~{(480, 120)} GetLocal new_hp()
 
-    exec Entry{pos=(0, 0)}()
+    exec ~{(0, 0)} Entry()
     @note("Store the new health once: pure nodes are re-evaluated per consumer (section 4.3).")
-    exec SetLocal new_hp{pos=(160, 0)}(
-      .value <- Sub#<i32>{pos=(320, 120)}(
-        .a <- GetField Player.health{pos=(160, 120)}(
-          .obj <- self
-        )
-        .b <- amount
-      )
+    exec ~{(160, 0)} SetLocal new_hp(
+      .value <- ~{(320, 120)} Sub#<i32>(
+        .a <- ~{(160, 120)} GetField Player.health(
+          .obj <- it.self,
+        ),
+        .b <- it.amount,
+      ),
     )
-    exec SetField Player.health{pos=(480, 0)}(
-      .obj <- self
-      .value <- hp
+    exec ~{(480, 0)} SetField Player.health(
+      .obj <- it.self,
+      .value <- hp,
     )
-    exec Branch{pos=(800, 0)}(
-      .cond <- Le#<i32>{pos=(640, 120)}(
-        .a <- hp
-        .b <- 0
-      )
+    exec ~{(800, 0)} Branch(
+      .cond <- ~{(640, 120)} Le#<i32>(
+        .a <- hp,
+        .b <- 0,
+      ),
     ).then -> {
-      exec Call host.Log{pos=(960, -40), label="Log death"}(
-        .message <- "Player died"
+      exec ~{(960, -40), label="Log death"} Call host.Log(
+        .message <- "Player died",
       )
-      exec Return{pos=(1120, -40)}(
-        .died <- true
+      exec ~{(1120, -40)} Return(
+        .died <- true,
       )
     }.else
-    exec Return{pos=(960, 60)}(
-      .died <- false
+    exec ~{(960, 60)} Return(
+      .died <- false,
     )
   }
 
   event Respawn(self) {
     exec Entry()
     exec Delay(
-      .seconds <- 2.0
+      .seconds <- 2.0,
     )
     exec SetField Player.health(
-      .obj <- self
-      .value <- 100
+      .obj <- it.self,
+      .value <- 100,
     )
   }
 }
@@ -510,15 +510,15 @@ macro DoOnce(in: exec, reset: exec) -> (out: exec) {
 
   exec Entry().in -> {
     exec Branch(
-      .cond <- GetState fired()
+      .cond <- GetState fired(),
     ).else
     exec SetState fired(
-      .value <- true
+      .value <- true,
     )
     exec Exit out()
   }.reset
   exec SetState fired(
-    .value <- false
+    .value <- false,
   )
 }
 
@@ -528,26 +528,26 @@ macro ForRange(in: exec, first: i32, last: i32) -> (each: exec, done: exec, inde
   node cur = GetLocal i()
   node test = Branch(
     .cond <- Le#<i32>(
-      .a <- cur
-      .b <- last
-    )
+      .a <- cur,
+      .b <- it.last,
+    ),
   )
 
   exec Entry()
   exec SetLocal i(
-    .value <- first
+    .value <- it.first,
   )
   exec test.then -> {
     exec Sequence#count<2>().then[0] -> {
       exec Exit each(
-        .index <- cur
+        .index <- cur,
       )
     }.then[1]
     exec SetLocal i(
       .value <- Add#<i32>(
-        .a <- cur
-        .b <- 1
-      )
+        .a <- cur,
+        .b <- 1,
+      ),
     )
     goto test
   }.else
@@ -559,10 +559,10 @@ macro ForRange(in: exec, first: i32, last: i32) -> (each: exec, done: exec, inde
 @pure
 func Clamp01(v: f32) -> (result: f32) = Min#<f32>(
   .a <- Max#<f32>(
-    .a <- v
-    .b <- 0.0
-  )
-  .b <- 1.0
+    .a <- it.v,
+    .b <- 0.0,
+  ),
+  .b <- 1.0,
 )
 
 @pure
@@ -570,29 +570,29 @@ func Fib(n: i32) -> (result: i32) {
   exec Entry()
   exec Branch(
     .cond <- Lt#<i32>(
-      .a <- n
-      .b <- 2
-    )
+      .a <- it.n,
+      .b <- 2,
+    ),
   ).then -> {
     exec Return(
-      .result <- n
+      .result <- it.n,
     )
   }.else
   exec Return(
     .result <- Add#<i32>(
       .a <- Call Fib(
         .n <- Sub#<i32>(
-          .a <- n
-          .b <- 1
-        )
-      )
+          .a <- it.n,
+          .b <- 1,
+        ),
+      ),
       .b <- Call Fib(
         .n <- Sub#<i32>(
-          .a <- n
-          .b <- 2
-        )
-      )
-    )
+          .a <- it.n,
+          .b <- 2,
+        ),
+      ),
+    ),
   )
 }
 
@@ -601,18 +601,18 @@ func SumTo(n: i32) -> (total: i32) {
 
   exec Entry()
   exec Macro ForRange(
-    .first <- 1
-    .last <- n
-  ).each|index| -> {
+    .first <- 1,
+    .last <- it.n,
+  ).each|.index| -> {
     exec SetLocal acc(
       .value <- Add#<i32>(
-        .a <- GetLocal acc()
-        .b <- index
-      )
+        .a <- GetLocal acc(),
+        .b <- it.index,
+      ),
     )
   }.done
   exec Return(
-    .total <- GetLocal acc()
+    .total <- GetLocal acc(),
   )
 }
 ```

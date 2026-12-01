@@ -55,6 +55,10 @@ def is_name(line: str, start: int, end: int) -> bool:
     before, after = line[:start], line[end:]
     word = line[start:end]
     rest = after.lstrip()
+    if word == "it" and after.startswith(".") and not before.endswith("."):
+        return False                        # `it.index`: the captured pins (section 2.3)
+    if word == "as" and "|" in before:
+        return False                        # `.each|.index as row|`
     if after.startswith((".", "(")) or (rest.startswith(":") and not rest.startswith("::")) \
             or rest.startswith("="):
         return True
@@ -69,7 +73,7 @@ def spans(line: str) -> list:
     """(start, end, tag) for each coloured token in one line."""
     out = []
     for m in _TOKEN_RE.finditer(line):
-        tag = tag_of(m.group(0))
+        tag = "kw" if m.group(0) == "as" else tag_of(m.group(0))
         if tag == "kw" and is_name(line, m.start(), m.end()):
             tag = None
         if tag:

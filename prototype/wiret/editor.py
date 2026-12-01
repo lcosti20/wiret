@@ -43,9 +43,9 @@ module untitled
 extern func host.Log(message: string)
 
 func Main() {
-  exec Entry{pos=(0, 0)}()
-  exec Call host.Log{pos=(200, 0)}(
-    .message <- "Hello, Wiret!"
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0)} Call host.Log(
+    .message <- "Hello, Wiret!",
   )
 }
 """
@@ -1382,7 +1382,7 @@ class EditorApp:
             menu.add_cascade(label=cat, menu=m)
 
         var = tk.Menu(menu, tearoff=0)
-        for l in sorted(g.locals, key=lambda l: l.name):
+        for l in sorted(g.all_locals(), key=lambda l: l.name):
             add(var, f"Get local {l.name}", "GetLocal", l.name)
             add(var, f"Set local {l.name}", "SetLocal", l.name)
         for s in sorted(g.states, key=lambda s: s.name):
@@ -1708,11 +1708,14 @@ class EditorApp:
         gdef = self.module.graph(g)
         values = fr.named_locals()
         if gdef:
-            for kind, items in (("parameter", gdef.params), ("local", gdef.locals)):
+            # a parameter's value passed in is `it.x`; its local `x` may have changed since
+            for kind, items, pre in (("parameter", gdef.params, "it."),
+                                     ("local", gdef.all_locals(), "")):
                 for p in items:
-                    if p.name in values:
+                    if pre + p.name in values:
                         self.vars_tree.insert("", "end", values=(
-                            p.name, f"{kind} {p.type}", format_value(p.type, values[p.name], self.idx)))
+                            pre + p.name, f"{kind} {p.type}",
+                            format_value(p.type, values[pre + p.name], self.idx)))
         lm = getattr(self, "loaded", None)
         if lm is not None:
             for v in sorted(self.idx.vars.values(), key=lambda v: v.name):

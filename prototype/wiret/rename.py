@@ -223,6 +223,12 @@ def _rename_signature_pin(m: Module, g, e: Element, old: str, new: str) -> list:
     if not isinstance(g, Graph):
         return out
     is_exec = p.type == "exec"
+    if g.kind != "macro" and not is_exec:
+        # a function's parameters and results are its locals too (section 2.3)
+        for n in g.nodes:
+            if n.symbol == old and (n.kind in ("GetLocal", "SetLocal") or _is_place(n)):
+                n.symbol = new
+                out.append(f"{g.name}.{n.id}")
     if e.kind == "param":
         entries = {n.id for n in g.nodes if n.kind == "Entry"}
         out += (_rename_execs(g, entries, old, new) if is_exec
