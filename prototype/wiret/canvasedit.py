@@ -265,6 +265,41 @@ def rename_node(g: Graph, nid: str, new: str) -> Optional[str]:
     return f"Renamed {nid} to {new}"
 
 
+def captured_name(g: Graph, idx, nid: str, pin: str) -> Optional[str]:
+    """The name an output pin has in `it`, where a block captures it (section 2.3), or None
+    when no block does: only a captured pin can have an alias."""
+    from .printer import captured_pins
+    return captured_pins(g, idx).get((nid, pin))
+
+
+def set_alias(g: Graph, idx, nid: str, pin: str, text: str) -> Optional[str]:
+    """Give a captured output pin an alias, `.pin as alias`, or take it away (empty text), so
+    `it.alias` reads it. A name `it` already holds there is refused."""
+    from .parser import RESERVED
+    n = g.node(nid)
+    old = captured_name(g, idx, nid, pin)
+    if n is None or old is None:
+        raise Refused(f"'{pin}' is not read through 'it', so it has no alias.")
+    new = text.strip()
+    if new == old or (not new and old == pin and pin not in n.aliases):
+        return None
+    if new and (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new) or new in RESERVED
+                or new in ("self", "it")):
+        raise Refused("Not a valid name.")
+    before = dict(n.aliases)
+    if new and new != pin:
+        n.aliases[pin] = new
+    else:
+        n.aliases.pop(pin, None)
+    got = captured_name(g, idx, nid, pin)
+    if new and got != new:
+        n.aliases = before
+        raise Refused(f"'it' already holds a pin named '{new}' there.")
+    if not new and got != pin:
+        return f"'{pin}' of {nid} is read as it.{got}: 'it' already holds '{pin}' there"
+    return f"{nid}.{pin} is read as it.{got}"
+
+
 def _place_of(g: Graph, nid: str, remembered: dict):
     p = g.place(nid)
     if p is None:
@@ -436,6 +471,24 @@ def edit_note(g: Graph, key: str, text: str) -> Optional[str]:
 def delete_note(g: Graph, key: str) -> str:
     ops.delete_note(g, key)
     return "Deleted note"
+
+
+def add_text_note(g: Graph, x: float, y: float, text: str) -> Optional[str]:
+    """A `pres Note` at (x, y): text on the canvas, attached to nothing (section 2.3)."""
+    if not text:
+        return None
+    bid = f"box.{len(g.boxes)}"
+    g.boxes.append(Box(bid, int(x), int(y), [], w=0, h=0, kind="Note", text=text))
+    return f"Added note {bid}"
+
+
+def set_text_note(g: Graph, bid: str, text: str) -> Optional[str]:
+    """Change a `pres Note`'s text."""
+    b = g.box(bid)
+    if b is None or b.kind != "Note" or not text or text == b.text:
+        return None
+    b.text = text
+    return f"Changed the text of {bid}"
 
 
 def add_box(g: Graph, x: float, y: float, title: str, member: Optional[str] = None) -> Optional[str]:

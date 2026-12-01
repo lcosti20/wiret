@@ -4205,6 +4205,63 @@ func F(x: i32) -> (first: i32, now: i32, y: i32) {
         self.assertEqual(run(out, "F", 5)[0], [5, 6, 7])
 
 
+class AliasAndTextNoteEditTests(unittest.TestCase):
+    """The canvas names a captured pin in `it` and adds text notes (canvasedit, webapi)."""
+
+    def edit(self, source, graph, **req):
+        from wiret import webapi
+        return json.loads(webapi.edit(source, graph, json.dumps(req)))
+
+    def test_alias_a_captured_pin(self):
+        from wiret import webapi, viewmodel
+        from wiret.checker import GraphInfo
+        from wiret.registry import ModuleIndex
+        text = module(ItAndMetadataTests.LOOPS)
+        # only a pin a block captures offers an alias
+        menu = lambda node, pin: [e.get("label") for e in json.loads(webapi.menu(
+            text, "Grid", json.dumps({"kind": "pin", "node": node, "dir": "out", "pin": pin})))]
+        self.assertIn("Alias…", menu("1", "index"))
+        self.assertNotIn("Alias…", menu("1", "done"))
+        r = self.edit(text, "Grid", op="alias", node="1", pin="index", text="y")
+        self.assertTrue(r["ok"], r)
+        self.assertIn(".each|.index as y| -> {", r["text"])
+        self.assertIn(".a <- it.y,", r["text"])
+        self.assertEqual(run(r["text"], "Grid", 1)[1], ["1,1", "1,2"])
+        # a name `it` already holds there is refused; an empty name takes the alias away
+        self.assertEqual(self.edit(text, "Grid", op="alias", node="1.each.0", pin="index",
+                                   text="row"),
+                         {"ok": False, "message": "'it' already holds a pin named 'row' there."})
+        self.assertFalse(self.edit(text, "Grid", op="alias", node="1", pin="index",
+                                   text="2x")["ok"])
+        r = self.edit(text, "Grid", op="alias", node="1", pin="index", text="")
+        self.assertIn(").each|.index| -> {", r["text"])
+        # the canvas writes the alias beside its pin
+        m = parse(text)
+        g, idx = m.graph("Grid"), ModuleIndex(m)
+        outs = {(n["id"], p["name"]): p["alias"]
+                for n in viewmodel.graph_json(g, GraphInfo(g, idx), idx)["nodes"]
+                for p in n["outs"]}
+        self.assertEqual((outs[("1", "index")], outs[("1.each.0", "index")], outs[("1", "done")]),
+                         ("row", "col", None))
+
+    def test_text_notes(self):
+        from wiret import webapi
+        text = module("\nfunc F() {\n  exec ~{(0, 0)} Entry()\n}\n", macros=False)
+        r = self.edit(text, "F", op="add_text_note", x=10, y=20, text="Hello")
+        self.assertIn('  pres ~{(10, 20)} Note(\n    .message <- "Hello",\n  )\n', r["text"])
+        labels = [e.get("label") for e in json.loads(webapi.menu(
+            r["text"], "F", json.dumps({"kind": "box", "box": "box.0"})))]
+        self.assertIn("Edit text…", labels)
+        self.assertNotIn("Resize…", labels)
+        r = self.edit(r["text"], "F", op="note_text", box="box.0", text="Bye")
+        self.assertIn('.message <- "Bye",', r["text"])
+        # moving a note moves it alone
+        moved = self.edit(sub(r["text"], "~{(0, 0)} Entry", "~{(15, 25)} Entry"), "F",
+                          op="move", moves=[["box.0", 100, 100]])["text"]
+        self.assertIn("~{(15, 25)} Entry", moved)
+        self.assertIn("pres ~{(100, 100)} Note(", moved)
+
+
 class ReadabilityTests(unittest.TestCase):
     """An inline node's one output is implied, Format builds text, a function can be written
     `= value`, and `//` comments are kept."""
@@ -9024,7 +9081,8 @@ class WebApiTests(unittest.TestCase):
                                 "pin": "name"})
         self.assertIn("Name…", self.labels(self.menu(pets, "Main", kind="node", node="3")))
         self.assertEqual(self.labels(self.menu(pets, "Main", kind="canvas", x=5, y=6)),
-                         ["Search nodes…   (Tab)", "---", "Add box here…", "Add graph note…", "Add local…"])
+                         ["Search nodes…   (Tab)", "---", "Add box here…", "Add text note here…",
+                          "Add graph note…", "Add local…"])
         self.assertEqual(self.labels(self.menu(pets, "Main", kind="wire", wire="d|3|value")), ["Delete wire"])
         self.assertEqual(self.labels(self.menu(pets, "Main", kind="note", note="3.value|0")), ["Edit note…", "Delete note"])
         entry = self.menu(pets, "Main", kind="node", node="0")

@@ -881,6 +881,13 @@ class GraphNames:
         return [self.nodes[nid] for nid in self.named if nid in self.nodes]
 
 
+def captured_pins(g: Graph, idx: ModuleIndex) -> dict:
+    """(node, output pin) -> the name it has in `it`, for every pin a block captures
+    (section 2.3). The canvas shows an alias beside its pin, and offers to set one."""
+    names = GraphNames(g, idx)
+    return {ref: name for its in names.itnames.values() for name, ref in its.items()}
+
+
 def implied_output(ref: PinRef, names: GraphNames) -> bool:
     """Whether a wire from a named node is written with its name alone (section 2.3): the
     node has one data output and is not a macro, whose outputs are named results."""

@@ -26,6 +26,7 @@ HEADER_COLORS = {"Arrays": "#b9770e", "Flow": "#566573", "Call": "#2471a3", "Mat
 ENTRY_RETURN_COLOR = "#a93226"
 DISABLED_COLOR = "#4d4d4d"
 BOX_COLOR = "#7f8c8d"
+NOTE_COLOR = "#E5C07B"      # a `pres Note`: text on the canvas, on a sticky-note colour
 
 
 def type_color(ty: str, idx=None) -> str:
@@ -363,12 +364,21 @@ def opens(module, n) -> str | None:
     return target if module.graph(target) else None
 
 
+def pin_aliases(g: Graph, idx) -> dict:
+    """(node, output pin) -> its alias, for each captured pin read through `it` under another
+    name (`.index as row`, section 2.3). The canvas writes it beside the pin, outside the
+    node."""
+    from .printer import captured_pins
+    return {ref: name for ref, name in captured_pins(g, idx).items() if name != ref[1]}
+
+
 def graph_json(g: Graph, info, idx, diags=(), remembered=None, module=None) -> dict:
     """One graph as plain data for the web page to draw. Positions are in graph units; the
     page works out node widths from its own text measurements, as graphview.py does."""
     remembered = {} if remembered is None else remembered
     pos = positions(g, info, remembered)
     targets, used = exec_targets(g), used_outputs(g, info)
+    aliases = pin_aliases(g, idx)
     marks = {}
     for d in diags:
         if d.graph == g.name and d.top_node and marks.get(d.top_node) != "error":
@@ -395,7 +405,8 @@ def graph_json(g: Graph, info, idx, diags=(), remembered=None, module=None) -> d
             "outs": [{"name": p.name, "exec": p.is_exec, "type": pin_type(p.type),
                       "color": type_color(p.type, idx),
                       "label": output_label(sig, p), "filled": (n.id, p.name) in used,
-                      "removable": can_remove(n, p.name, "out")}
+                      "removable": can_remove(n, p.name, "out"),
+                      "alias": aliases.get((n.id, p.name))}
                      for p in sig.exec_outs + sig.data_outs],
             # [[input name | null, output name | null, y]], the y of the line between indexed
             # outputs and the rest, of the Add pin button, and the node's height (pin_rows)
@@ -419,7 +430,9 @@ def graph_json(g: Graph, info, idx, diags=(), remembered=None, module=None) -> d
     boxes = []
     for b in g.boxes:
         c = b.prop("color")
-        boxes.append({"id": b.id, "title": b.title, "x": b.x, "y": b.y, "w": b.w, "h": b.h,
-                      "color": c.value if c is not None and c.kind == "string" else BOX_COLOR})
+        boxes.append({"id": b.id, "kind": b.kind, "title": b.title, "text": b.text,
+                      "x": b.x, "y": b.y, "w": b.w, "h": b.h,
+                      "color": c.value if c is not None and c.kind == "string" else
+                      (NOTE_COLOR if b.kind == "Note" else BOX_COLOR)})
     return {"name": g.name, "kind": g.kind, "nodes": nodes, "wires": wires, "notes": notes,
             "boxes": boxes}

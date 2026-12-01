@@ -81,6 +81,42 @@ def spans(line: str) -> list:
     return out
 
 
+def meta_blocks(line: str) -> list:
+    """(tilde, start, end) for each metadata block `~{...}` on a line (section 2.3): the
+    column of its `~`, and its `{...}` from `start` up to `end` (exclusive). The desktop
+    editor folds them. Braces in strings, and anything after `//`, do not count."""
+    out, j, n = [], 0, len(line)
+    while j < n:
+        c = line[j]
+        if c == "/" and line[j + 1:j + 2] == "/":
+            break
+        if c == '"':
+            j += 1
+            while j < n and line[j] != '"':
+                j += 2 if line[j] == "\\" else 1
+        elif c == "~" and line[j + 1:j + 2] == "{":
+            k, depth = j + 1, 0
+            while k < n:
+                d = line[k]
+                if d == '"':
+                    k += 1
+                    while k < n and line[k] != '"':
+                        k += 2 if line[k] == "\\" else 1
+                elif d == "{":
+                    depth += 1
+                elif d == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                k += 1
+            if k >= n:
+                break
+            out.append((j, j + 1, k + 1))
+            j = k
+        j += 1
+    return out
+
+
 def block_end(lines: list, line: int) -> int:
     """The last line (1-based) of the node written on `line`: where its parenthesised input
     block closes. Parentheses inside its {…} attributes, strings and comments do not count.

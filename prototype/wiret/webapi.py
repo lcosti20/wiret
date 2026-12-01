@@ -165,10 +165,12 @@ def edit(source: str, graph: str, request: str) -> str:
       add              "kind", "symbol", "targs" (a palette item), "x", "y", and optionally
                        "context": the pin a wire was dragged from, to wire the new node to
     and the context menu's edits (see `menu`, which builds these requests): set_enum,
-    make_struct, break_struct, rename, label, color, toggle_attr, int_attr, add_pin ("node":
+    make_struct, break_struct, rename, alias ("node", "pin", "text": a captured output
+    pin's name in `it`), label, color, toggle_attr, int_attr, add_pin ("node":
     the "+ Add pin" button of a Sequence or Switch), remove_pin ("node", "pin"), toggle_flat
     ("node": the triangle that flattens or unflattens its bottom exec output), add_note,
-    edit_note, delete_note, add_box, resize, retitle and add_local.
+    edit_note, delete_note, add_box, add_text_note ("x", "y", "text": a `pres Note`),
+    note_text ("box", "text"), resize, retitle and add_local.
     and optionally "geoms": {node: [x, y, width]} as drawn (to place an inserted Convert node)
     and "comments": "convert". The result is {"ok", "text", "message", "select"} (`select`: a
     node the edit added). When the edit is refused, `ok` is false and `message` says why. The
@@ -232,6 +234,8 @@ def edit(source: str, graph: str, request: str) -> str:
             _nid, reason = make(g, req["node"], req["pin"], req["type"], geom)
         elif op == "rename":
             reason = canvasedit.rename_node(g, req["node"], req["text"])
+        elif op == "alias":
+            reason = canvasedit.set_alias(g, idx, req["node"], req["pin"], req["text"])
         elif op == "label":
             reason = canvasedit.set_label(g, req["node"], req["text"], _REMEMBERED)
         elif op == "color":
@@ -252,6 +256,10 @@ def edit(source: str, graph: str, request: str) -> str:
             reason = canvasedit.edit_note(g, req["key"], req["text"])
         elif op == "delete_note":
             reason = canvasedit.delete_note(g, req["key"])
+        elif op == "add_text_note":
+            reason = canvasedit.add_text_note(g, req.get("x", 0), req.get("y", 0), req["text"])
+        elif op == "note_text":
+            reason = canvasedit.set_text_note(g, req["box"], req["text"])
         elif op == "add_box":
             reason = canvasedit.add_box(g, req.get("x", 0), req.get("y", 0), req["text"], req.get("member"))
 
@@ -356,6 +364,8 @@ def menu(source: str, graph: str, target: str) -> str:
         choice("Search nodes…   (Tab)", client="palette")
         out.append(sep)
         choice("Add box here…", "add_box", "Box title:", x=t.get("x", 0), y=t.get("y", 0))
+        choice("Add text note here…", "add_text_note", "Note text:", x=t.get("x", 0),
+               y=t.get("y", 0))
         choice("Add graph note…", "add_note", "Note text for the whole graph:", on=None)
         choice("Add local…", "add_local", "Add local: " + canvasedit.local_prompt(idx), kind="local")
     elif kind == "node":
@@ -378,6 +388,10 @@ def menu(source: str, graph: str, target: str) -> str:
             choice(f"Set literal for '{pin}'…", client="editPin", node=nid, pin=pin)
         if d == "out" and p.type in idx.structs:
             choice(f"Break '{pin}' into fields", "break_struct", node=nid, pin=pin, type=p.type)
+        it_name = canvasedit.captured_name(g, idx, nid, pin) if d == "out" else None
+        if it_name is not None:
+            choice("Alias…", "alias", f"Read '{pin}' as it.NAME; the name (empty for '{pin}'):",
+                   it_name if it_name != pin else "", node=nid, pin=pin)
         choice("Disconnect", "disconnect", node=nid, dir=d, pin=pin)
         if canvasedit.removable_pin(g.node(nid), pin, d):
             choice(f"Remove pin '{pin}'", "remove_pin", node=nid, pin=pin)
@@ -388,6 +402,13 @@ def menu(source: str, graph: str, target: str) -> str:
         b = g.box(bid)
         if b is None:
             return "[]"
+        if b.kind == "Note":
+            choice("Edit text…", "note_text", "Text:", b.text, box=bid)
+            choice("Colour…", "color", "Colour such as #C0392B (empty to clear):",
+                   canvasedit.current_prop(g, bid, "color"), node=bid)
+            out.append(sep)
+            choice("Delete note", "delete", node=bid)
+            return json.dumps(out)
         choice("Rename title…", "retitle", "Title:", b.title, box=bid)
 
         choice("Resize…", "resize", "width, height:", f"{b.w}, {b.h}", box=bid)
