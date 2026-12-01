@@ -118,9 +118,13 @@ def node_of(g: Graph, nid: str):
 
 def value_of(m: Module, g: Graph, text: str):
     """The right-hand side of `.pin <- text`: a pin reference, `node.pin` with the node's id
-    (a name, or an execution position such as `1.message`), or a literal."""
+    (a name, or an execution position such as `1.message`), `it.x` for a parameter, or a
+    literal."""
     s = str(text).strip()
     node, _, pin = s.rpartition(".")
+    entry = next((n.id for n in g.nodes if n.kind == "Entry"), None)
+    if node == "it" and entry is not None and re.fullmatch(r"[A-Za-z_]\w*", pin):
+        return PinRef(entry, pin)           # `it.x`: a parameter, a pin of Entry (section 2.3)
     if node and re.fullmatch(r"[A-Za-z_]\w*", pin) and (
             g.node(node) is not None or re.fullmatch(r"[A-Za-z_]\w*(\.\w+)*", node)):
         return PinRef(node, pin)

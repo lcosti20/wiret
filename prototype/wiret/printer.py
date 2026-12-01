@@ -22,8 +22,7 @@ from .registry import (PLACE_MUTATORS, ModuleIndex, Sig, field_place, flattenabl
 
 IND = "  "
 
-PLACE_PROP_ORDER = ["pos", "label", "color", "size", "collapsed", "hidden"]
-BOX_PROP_ORDER = ["title", "pos", "size", "color"]
+IT = "it"
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 # names the printer does not choose for a node it has to name: values and `self`. Keywords
 # are contextual, so a node a person named `exec` or `box` keeps that name (section 2.1)
@@ -156,24 +155,35 @@ def fmt_params(ps: list, receiver: bool = False) -> str:
     return "(" + ", ".join(parts) + ")"
 
 
-def fmt_props(props: list, order=PLACE_PROP_ORDER) -> str:
-    """`{key=value, ...}`: a node's or box's attribute block (section 2.3)."""
-    rank = {k: i for i, k in enumerate(order)}
-    ps = sorted(props, key=lambda kv: rank.get(kv[0], len(rank)))
-    return "{" + ", ".join(f"{k}={fmt_lit(v)}" for k, v in ps) + "}"
+def fmt_meta_block(x: int, y: int, props: list) -> str:
+    """`~{(x, y), key=value, ...}`: a node's metadata block (section 2.3), its position first
+    and its other attributes in alphabetical order."""
+    ps = sorted(props, key=lambda kv: kv[0])
+    return "~{" + ", ".join([f"({x}, {y})"] + [f"{k}={fmt_lit(v)}" for k, v in ps]) + "}"
 
 
-def place_props(g: Graph, nid: str) -> list:
+def place_block(g: Graph, nid: str) -> str:
+    """A node's metadata block and the space after it, or "" when it has none."""
     p = g.place(nid)
-    if p is None:
-        return []
-    return [("pos", Lit("tuple", [Lit("int", p.x), Lit("int", p.y)]))] + list(p.props)
+    return "" if p is None else fmt_meta_block(p.x, p.y, p.props) + " "
 
 
 def box_props(b: Box) -> list:
-    return ([("title", Lit("string", b.title)),
-             ("pos", Lit("tuple", [Lit("int", b.x), Lit("int", b.y)])),
-             ("size", Lit("tuple", [Lit("int", b.w), Lit("int", b.h)]))] + list(b.props))
+    out = list(b.props)
+    if b.kind == "Box" or b.w or b.h:
+        out.append(("size", Lit("tuple", [Lit("int", b.w), Lit("int", b.h)])))
+    if b.title:
+        out.append(("title", Lit("string", b.title)))
+    return out
+
+
+def fmt_pres(b: Box, indent: str) -> list:
+    """`pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <- "...")`: a
+    presentation node (section 2.3)."""
+    head = f"{indent}pres {fmt_meta_block(b.x, b.y, box_props(b))} {b.kind}"
+    if b.kind == "Note":
+        return [head + "(", f"{indent}{IND}.message <- {fmt_string(b.text)},", f"{indent})"]
+    return [head + "()"]
 
 
 # -- nodes -----------------------------------------------------------------------
@@ -659,7 +669,7 @@ class GraphNames:
             for nid in sorted(need - set(self.name_of), key=self._order):
                 self._name(nid)
             reads = self.reads()
-            self.bound = {}         # (node, pin) of a block -> {name: (node, pin)}
+            self.bound = {}         # (node, pin) of a block -> {pin: (node, pin)} it captures
             more = set()
             for anc, x, pin, _c in reads:
                 if x == self.entry or x in self.name_of or x in self.parent \
@@ -678,33 +688,115 @@ class GraphNames:
                     more.add(st.target)
                 else:
                     self.bound.setdefault(blk, {})[st.tpin] = (st.target, st.tpin)
-            names = set(self.name_of.values()) | self.params
-            for blk, bound in self.bound.items():
-                if names & set(bound):
-                    more.add(blk[0])
-            for anc, x, pin, _c in reads:   # an inner block that binds the same name
-                if x in self.name_of or x == self.entry:
-                    continue
-                inside = False
-                for b in anc:
-                    if b[0] == x:
-                        inside = True
-                        continue
-                    if inside and pin in self.bound.get(b, {}) and self.bound[b][pin][0] != x:
-                        more.add(x)
-            if not more - set(self.name_of) - {None}:
+            more -= set(self.name_of) | {None}
+            if not more:
                 break
+            # a node with one exec output, read only by the statements after it, opens a
+            # block for that output, `Kind(...)|.pin| -> { ... }`, instead of being named
+            if any([self._open(x, reads) for x in sorted(more, key=self._order)]):
+                self._sites()
+                continue
             need |= more
-        # a parameter a named node hides is read through a named Entry
-        if self.entry is not None and self.entry not in self.name_of and \
-                self.params & (set(self.name_of.values()) - set(self.named)):
-            self._name(self.entry)
-        elif self.entry is not None and self.entry not in self.name_of and \
-                self.params & set(self.named):
-            self._name(self.entry)
         for st, anc in self.goto_sites:
             if st.tpin is not None and st.target not in self.name_of:
                 st.bound = True
+        self._aliases()
+
+    def _locate(self, nid):
+        """(statement list, index) of the `exec` statement of `nid`, or None."""
+        def find(stmts):
+            for k, st in enumerate(stmts):
+                if isinstance(st, _Goto):
+                    continue
+                if st.nid == nid:
+                    return stmts, k
+                for _pin, blk in st.outs:
+                    got = find(blk or [])
+                    if got:
+                        return got
+            return None
+        for stmts in [self.top] + [s for k, s in self.regions if k != "pure"]:
+            got = find(stmts)
+            if got:
+                return got
+        return None
+
+    def _open(self, x, reads) -> bool:
+        """Write the statements after `x` in the block of its one exec output, so they can
+        read its outputs through `it` (section 2.3), when nothing else reads them."""
+        n, sig = self.nodes[x], self.sigs[x]
+        if x == self.entry or n.named or len(sig.exec_outs) > 1 or not sig.data_outs:
+            return False
+        loc = self._locate(x)
+        if loc is None:
+            return False
+        stmts, k = loc
+        st = stmts[k]
+        if st.outs or k + 1 >= len(stmts):
+            return False
+        after = set()
+
+        def collect(ss):
+            for y in ss:
+                if isinstance(y, _Exec):
+                    after.add(y.nid)
+                    for _pin, blk in y.outs:
+                        collect(blk or [])
+        collect(stmts[k + 1:])
+        for anc, y, _pin, c in reads:
+            if y != x or any(b[0] == x for b in anc):
+                continue
+            r = self.root(c)
+            if self._declared(r) or r not in after:
+                return False
+        for gt, anc in self.goto_sites:
+            if gt.target == x and gt.tpin is not None and not any(b[0] == x for b in anc):
+                return False
+        st.outs = [[None, stmts[k + 1:]]]
+        del stmts[k + 1:]
+        return True
+
+    def _aliases(self):
+        """The name each captured pin has in `it` (section 2.3): its alias, else its own name.
+        A pin whose name `it` already holds, from an enclosing block or a parameter, gets an
+        alias made from its name and a number, `index_1`, which is kept on the node."""
+        g = self.g
+        base = {p.name for p in g.params if p.type != "exec"} | \
+            ({"self"} if g.receiver else set())
+        self.itnames = {}           # (node, pin) of a block -> {name in it: (node, pin)}
+
+        def visit(stmts, visible):
+            for st in stmts:
+                if isinstance(st, _Goto):
+                    continue
+                for pin, blk in st.outs:
+                    if blk is None:
+                        continue
+                    bound = self.bound.get((st.nid, pin), {})
+                    n, sig = self.nodes[st.nid], self.sigs[st.nid]
+                    order = {q.name: i for i, q in enumerate(sig.data_outs + sig.exec_ins)}
+                    names = {}
+                    for p in sorted(bound, key=lambda q: (order.get(q, len(order)), q)):
+                        want = None if self.semantic else n.aliases.get(p)
+                        if want is None or want in visible or want in names \
+                                or not _IDENT_RE.match(want):
+                            want = p
+                        if want in visible or want in names or not _IDENT_RE.match(want):
+                            stem = re.sub(r"\W", "_", p).strip("_")
+                            k = 1
+                            while f"{stem}_{k}" in visible or f"{stem}_{k}" in names:
+                                k += 1
+                            want = f"{stem}_{k}"
+                            if not self.semantic:
+                                n.aliases[p] = want
+                        names[want] = bound[p]
+                    self.itnames[(st.nid, pin)] = names
+                    visit(blk, visible | set(names))
+
+        visit(self.top, base)
+        for kind, s in self.regions:
+            if kind != "pure":
+                visit(s, base)
 
     def _order(self, nid):
         return [n.id for n in self.g.nodes].index(nid) if nid in self.nodes else 0
@@ -746,7 +838,7 @@ class GraphNames:
                 k += 1
                 for pin, blk in st.outs:
                     if blk is not None:
-                        block(blk, f"{self.names[st.nid]}.{pin}.")
+                        block(blk, f"{self.names[st.nid]}.{pin or 'then'}.")
 
         block(self.top, "")
         for r, (kind, s) in enumerate(self.regions):
@@ -756,7 +848,7 @@ class GraphNames:
                 self.names.setdefault(s[0].nid, f"~{r}")
                 for pin, blk in s[0].outs:
                     if blk is not None:
-                        block(blk, f"{self.names[s[0].nid]}.{pin}.")
+                        block(blk, f"{self.names[s[0].nid]}.{pin or 'then'}.")
             else:
                 block(s, f"~{r}.")
         for nid in self.nodes:
@@ -789,6 +881,13 @@ class GraphNames:
         return [self.nodes[nid] for nid in self.named if nid in self.nodes]
 
 
+def captured_pins(g: Graph, idx: ModuleIndex) -> dict:
+    """(node, output pin) -> the name it has in `it`, for every pin a block captures
+    (section 2.3). The canvas shows an alias beside its pin, and offers to set one."""
+    names = GraphNames(g, idx)
+    return {ref: name for its in names.itnames.values() for name, ref in its.items()}
+
+
 def implied_output(ref: PinRef, names: GraphNames) -> bool:
     """Whether a wire from a named node is written with its name alone (section 2.3): the
     node has one data output and is not a macro, whose outputs are named results."""
@@ -810,10 +909,12 @@ def fmt_value(b: Binding, names: GraphNames = None, scope: dict = None) -> str:
     if v.node not in names.nodes:           # a node that does not exist (E0101)
         return v.node if not v.pin else f"{v.node}.{v.pin}"
     if v.node == names.entry and not names.is_named(v.node):
-        return v.pin                         # a parameter
-    if scope is not None and scope.get(v.pin) == (v.node, v.pin):
-        return v.pin                         # a name bound by an enclosing block
-    if implied_output(v, names) and (scope is None or names.name(v.node) not in scope):
+        return f"{IT}.{v.pin}"               # a parameter
+    if scope is not None:
+        for name, ref in scope.items():
+            if ref == (v.node, v.pin):
+                return f"{IT}.{name}"        # a pin captured by an enclosing block
+    if implied_output(v, names):
         return names.name(v.node)
     return f"{names.name(v.node)}.{v.pin}"
 
@@ -843,9 +944,9 @@ def _implicit_self(node: Node, b: Binding, names: GraphNames) -> bool:
 
 def fmt_expr(node: Node, sig: Sig, indent: str, names: GraphNames = None, semantic=False,
              scope: dict = None) -> str:
-    """`Kind symbol#<targs>{attrs}(`, one `.pin <- value` line per bound input (after its `//`
-    lines and the decorators of the node written in it) and `)`, or `Kind{attrs}()` when no
-    input is bound."""
+    """`~{(x, y), ...} Kind symbol#<targs>(`, one `.pin <- value,` line per bound input
+    (after its `//` lines and the decorators of the node written in it) and `)`, or
+    `~{...} Kind()` when no input is bound."""
     bindings = _ordered_bindings(node, sig)
     valued = set(output_values(sig))       # written after their exec output (fmt_exec)
     bindings = [b for b in bindings if b.pin not in valued]
@@ -853,9 +954,7 @@ def fmt_expr(node: Node, sig: Sig, indent: str, names: GraphNames = None, semant
         bindings = [b for b in bindings if not _implicit_self(node, b, names)]
     head = fmt_head(node, names)
     if names is not None and not semantic and not names.semantic:
-        props = place_props(names.g, node.id)
-        if props:
-            head += fmt_props(props)
+        head = place_block(names.g, node.id) + head
     if not bindings:
         return head + "()"
     lines = [head + "("]
@@ -869,7 +968,7 @@ def fmt_expr(node: Node, sig: Sig, indent: str, names: GraphNames = None, semant
             lines.extend(decorator_lines(Node("", "", meta=kid.meta,
                                               attrs=node_decorators(kid)),
                                          indent + IND, semantic or names.semantic))
-        lines.append(f"{indent}{IND}.{b.pin} <- {val}")
+        lines.append(f"{indent}{IND}.{b.pin} <- {val},")
     lines.append(f"{indent})")
     return "\n".join(lines)
 
@@ -907,13 +1006,13 @@ def expr_value(g: Graph, names: GraphNames):
     return ret.bindings[0]
 
 
-def _bound_list(names: GraphNames, nid: str, pin: str) -> str:
-    bound = names.bound.get((nid, pin), {})
-    if not bound:
+def _bound_list(names: GraphNames, nid: str, pin) -> str:
+    """`|.pin, .pin as alias|`: the pins a block captures into `it`, in pin order."""
+    its = names.itnames.get((nid, pin), {})
+    if not its:
         return ""
-    sig = names.sigs[nid]
-    order = {p.name: i for i, p in enumerate(sig.data_outs + sig.exec_ins)}
-    return "|" + ", ".join(sorted(bound, key=lambda k: order.get(k, len(order)))) + "|"
+    return "|" + ", ".join(f".{p}" + (f" as {name}" if name != p else "")
+                           for name, (_x, p) in its.items()) + "|"
 
 
 def fmt_stmts(stmts: list, names: GraphNames, indent: str, scope: dict, semantic: bool) -> list:
@@ -923,7 +1022,8 @@ def fmt_stmts(stmts: list, names: GraphNames, indent: str, scope: dict, semantic
             if not semantic:
                 lines.extend(fmt_comment(st.comment, indent))
             if st.bound:
-                lines.append(f"{indent}goto {st.tpin}")
+                it = next((k for k, v in scope.items() if v == (st.target, st.tpin)), st.tpin)
+                lines.append(f"{indent}goto {IT}.{it}")
             else:
                 t = names.name(st.target)
                 lines.append(f"{indent}goto {t}" + (f".{st.tpin}" if st.tpin else ""))
@@ -944,6 +1044,13 @@ def fmt_exec(st: _Exec, names: GraphNames, indent: str, scope: dict, semantic: b
                                                          scope)).split("\n")
     valued = set(output_values(sig))
     for pin, blk in st.outs:
+        if pin is None:             # the block of its one exec output: `Kind(...)|.x| -> {`
+            inner = dict(scope)
+            inner.update(names.itnames.get((st.nid, pin), {}))
+            _append(lines, f"{_bound_list(names, st.nid, pin)} -> {{")
+            lines.extend(fmt_stmts(blk, names, indent + IND, inner, semantic))
+            lines.append(f"{indent}}}")
+            continue
         # the first output follows the node's `)`; each later one follows the `}` that
         # closes the block before it. An output that takes a value has it after its name,
         # in the enclosing block's scope: `.case[0] Mode::Idle -> {`
@@ -959,7 +1066,7 @@ def fmt_exec(st: _Exec, names: GraphNames, indent: str, scope: dict, semantic: b
             _append(lines, head + " -> {}")
             continue
         inner = dict(scope)
-        inner.update(names.bound.get((st.nid, pin), {}))
+        inner.update(names.itnames.get((st.nid, pin), {}))
         _append(lines, f"{head}{_bound_list(names, st.nid, pin)} -> {{")
         lines.extend(fmt_stmts(blk, names, indent + IND, inner, semantic))
         lines.append(f"{indent}}}")
@@ -1000,7 +1107,7 @@ def fmt_graph(g: Graph, idx: ModuleIndex, indent: str = "", semantic=False) -> l
         bx = []
         for b in g.boxes:
             bx.extend(fmt_meta(b.meta, inner))
-            bx.append(f"{inner}box {fmt_props(box_props(b), BOX_PROP_ORDER)}")
+            bx.extend(fmt_pres(b, inner))
         groups.append(bx)
     decl = []
     for n in names.declared():

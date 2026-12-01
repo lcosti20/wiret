@@ -129,6 +129,9 @@ class Node:
     # flattened bottom output that nothing is wired to (`}.else` ending its block) from an
     # earlier output that continues the block (`exec Branch(...).then`)
     flat_pin: Optional[str] = None
+    # output pin -> the name a block captures it under, `.each|.index as row|` (section 2.3).
+    # Kept for the pins a block captures; the printer drops the others
+    aliases: dict = field(default_factory=dict)
 
     def binding(self, pin: str) -> Optional[Binding]:
         for b in self.bindings:
@@ -182,13 +185,17 @@ class Place:
 
 @dataclass
 class Box(Place):
-    """`box {title="...", pos=(x, y), size=(w, h), ...}`: a frame drawn behind nodes. It has
-    no name and no member list; moving it moves the nodes inside it (section 2.3). Its `id`
-    is its place among the graph's boxes, for the editor."""
+    """A presentation node, `pres ~{(x, y), ...} Box()` or `pres ~{(x, y)} Note(.message <-
+    "...")` (section 2.3): it changes how the graph is shown and runs nothing. A Box is a
+    frame drawn behind nodes, with no name and no member list; moving it moves the nodes
+    inside it. A Note is text on the canvas (`w`, `h` 0: sized to its text). Its `id` is its
+    place among the graph's presentation nodes, for the editor."""
     title: str = ""
     w: int = 200
     h: int = 120
     meta: list = field(default_factory=list)
+    kind: str = "Box"                              # Box | Note
+    text: str = ""                                 # a Note's `.message`
 
 
 @dataclass
@@ -207,8 +214,8 @@ class Graph:
     nodes: list = field(default_factory=list)      # [Node]
     meta: list = field(default_factory=list)       # [Attr]: doc, graph-level notes, ...
     comment: list = field(default_factory=list)    # the `//` lines directly above it (section 2.1)
-    places: list = field(default_factory=list)     # [Place]: a node's `{pos=..., ...}` attributes
-    boxes: list = field(default_factory=list)      # [Box]
+    places: list = field(default_factory=list)     # [Place]: a node's `~{(x, y), ...}` metadata
+    boxes: list = field(default_factory=list)      # [Box]: its presentation nodes (`pres`)
     owner: Optional[str] = None                    # the class of a method
     static: bool = False                           # a method declared without `self`
 
@@ -240,8 +247,21 @@ class Graph:
                 return b
         return None
 
+    def arg_locals(self) -> list:
+        """The locals a function's parameters and results are (section 2.3): `GetLocal x()`
+        reads the current value of parameter `x`, which `SetLocal x(...)` changes, while
+        `it.x` is always the value passed in. A macro's inputs and results are not locals."""
+        if self.kind == "macro":
+            return []
+        return [Local(p.name, p.type) for p in list(self.params) + self.result_list
+                if p.type != "exec"]
+
+    def all_locals(self) -> list:
+        """Its declared locals and the locals its parameters and results are."""
+        return list(self.locals) + self.arg_locals()
+
     def local(self, name: str) -> Optional[Local]:
-        for l in self.locals:
+        for l in self.all_locals():
             if l.name == name:
                 return l
         return None

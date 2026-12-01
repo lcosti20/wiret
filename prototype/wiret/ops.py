@@ -130,12 +130,13 @@ def inside(b: Box, p: Place) -> bool:
 
 
 def place(g: Graph, nid: str, x: int, y: int) -> None:
-    """Move a node, or a box and every node that lies inside it (section 2.3)."""
+    """Move a node, a Note, or a Box and every node that lies inside it (section 2.3)."""
     b = g.box(nid)
     if b is not None:
         dx, dy = int(x) - b.x, int(y) - b.y
-        for p in [p for p in g.places if inside(b, p)]:
-            p.x, p.y = p.x + dx, p.y + dy
+        if b.kind == "Box":                 # a Note carries nothing
+            for p in [p for p in g.places if inside(b, p)]:
+                p.x, p.y = p.x + dx, p.y + dy
         b.x, b.y = int(x), int(y)
         return
     p = g.place(nid)

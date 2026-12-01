@@ -570,12 +570,16 @@ class FuncLowerer:
         self.local_types: list[str] = []
         self.local_index: dict[str, int] = {}
         self.local_defaults: list = []    # [(local name, Lit)]
+        self.local_copies: list = []      # [(local name, parameter slot)]: set at Entry
         self.pin_map: dict[int, tuple] = {}
         entry_id = next((n.id for n in g.nodes if n.kind == "Entry"), "entry")
-        params = ([("self", g.receiver)] if g.receiver else []) + [(p.name, p.type) for p in g.params]
-        for name, ty in params:
-            self.add_local(name, ty)
-            self.pin_map[self.local_index[name]] = (entry_id, name)
+        # a parameter's slot holds the value passed in, `it.x`; the local `x` (section 2.3)
+        # is a slot of its own, made only when the graph reads or sets it
+        params = ([("self", "self", g.receiver)] if g.receiver else []) + \
+            [(f"it.{p.name}", p.name, p.type) for p in g.params]
+        for slot, name, ty in params:
+            self.add_local(slot, ty)
+            self.pin_map[self.local_index[slot]] = (entry_id, name)
         self.nparams = len(params)
         self.ir: dict[str, IRNode] = {}
         self.entry: Optional[str] = None
@@ -606,12 +610,21 @@ class FuncLowerer:
     def expand_all(self):
         g = self.g
         ctx = Ctx(g, "", None, self.sigs_for(g))
-        ctx.params = {p.name: p.name for p in g.params}
+        ctx.params = {p.name: f"it.{p.name}" for p in g.params}
         if g.receiver:
             ctx.params["self"] = "self"
         for l in sorted(g.locals, key=lambda l: l.name):
             ctx.locals[l.name] = l.name
             self.add_local(l.name, l.type, l.default)
+        # the locals its parameters and results are, where the graph uses them by name
+        used = {n.symbol for n in g.nodes
+                if n.kind in ("GetLocal", "SetLocal") or n.kind in PLACE_MUTATORS}
+        for l in sorted(g.arg_locals(), key=lambda l: l.name):
+            if l.name in used and l.name not in ctx.locals:
+                ctx.locals[l.name] = l.name
+                self.add_local(l.name, l.type)
+                if l.name in ctx.params:
+                    self.local_copies.append((l.name, ctx.params[l.name]))
         for s in sorted(g.states, key=lambda s: s.name):
             ctx.states[s.name] = self.state_slot(None, s)
         self.expand(ctx)
@@ -713,6 +726,11 @@ class FuncLowerer:
                 if n.kind == "Switch":       # a case with no value is never taken (W0201)
                     ins = [p for p in ins if p.name == "value" or n.binding(p.name) is not None]
                 ir.inputs = [(p.name, p.type, self.src(ctx, n, p)) for p in ins]
+                if n.kind == "Return" and ctx.mpath is None:
+                    # a result left unbound returns its local's last value (section 2.3)
+                    ir.inputs = [(name, ty, Src("local", ctx.locals[name], type=ty)
+                                  if n.binding(name) is None and name in ctx.locals else s)
+                                 for name, ty, s in ir.inputs]
                 ir.execs = [(p.name, self.out_target(ctx, n, p.name)) for p in sig.exec_outs]
             if n.kind in ("GetLocal", "SetLocal"):
                 ir.extra["local"] = ctx.locals[n.symbol]
@@ -997,6 +1015,9 @@ class FuncLowerer:
             for name, lit in self.local_defaults:
                 ty = self.local_types[self.local_index[name]]
                 self.emit_const(lit, ty)
+                self.E("local.set", self.local_index[name])
+            for name, slot in self.local_copies:
+                self.E("local.get", self.local_index[slot])
                 self.E("local.set", self.local_index[name])
             self.ready(n)
             self.transfer(then, nxt)

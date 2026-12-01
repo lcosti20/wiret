@@ -192,6 +192,7 @@ class GraphView(tk.Canvas):
         info = self.app.info
         positions = self.app.positions()
         self.compute_geoms(g, info, positions)
+        self._aliases = self.app.pin_aliases()
         self.draw_grid()
         for b in sorted(g.boxes, key=lambda b: b.id):
             self.draw_box(b)
@@ -227,6 +228,8 @@ class GraphView(tk.Canvas):
             y += step
 
     def draw_box(self, b):
+        if b.kind == "Note":
+            return self.draw_pres_note(b)
         x0, y0 = self.to_screen(b.x, b.y)
         x1, y1 = self.to_screen(b.x + b.w, b.y + b.h)
         c = b.prop("color")
@@ -239,6 +242,26 @@ class GraphView(tk.Canvas):
                               tags=("boxtitle", f"b={b.id}"))
         self.create_text(x0 + 8 * self.scale, y0 + th / 2, anchor="w", fill="white",
                          text=b.title, font=self.font(11, True), tags=("boxtitle", f"b={b.id}"))
+
+    def draw_pres_note(self, b):
+        """A `pres Note`: its text on a sticky note, at its own size or sized to the text.
+        Dragging it moves it alone."""
+        s = self.scale
+        x0, y0 = self.to_screen(b.x, b.y)
+        c = b.prop("color")
+        color = c.value if c is not None and c.kind == "string" else "#E5C07B"
+        sel = self.selected == ("box", b.id)
+        pad = 8 * s
+        width = (b.w * s - 2 * pad) if b.w else 260 * s
+        t = self.create_text(x0 + pad, y0 + pad, anchor="nw", text=b.text, width=width,
+                             fill="#1e1f22", font=self.font(11), tags=("boxtitle", f"b={b.id}"))
+        bx = self.bbox(t)
+        x1 = x0 + b.w * s if b.w else bx[2] + pad
+        y1 = y0 + b.h * s if b.h else bx[3] + pad
+        r = self.create_rectangle(x0, y0, x1, y1, fill=color, width=2 if sel else 1,
+                                  outline=SELECT if sel else "#b8964a",
+                                  tags=("boxtitle", f"b={b.id}"))
+        self.tag_lower(r, t)
 
     def draw_curve(self, x0, y0, x1, y1, color, width, reverse=False, tags=(), dash=None):
         if reverse:
@@ -341,6 +364,7 @@ class GraphView(tk.Canvas):
         connected_in = {b.pin for b in n.bindings if isinstance(b.value, PinRef)}
         exec_targets = self.app.exec_targets()
         out_used = self.app.used_outputs()
+        aliases = self._aliases
         for (d, name), (px, py, ty) in gm.pins.items():
             sx, sy = self.to_screen(px, py)
             ptag = ("pin", f"p={n.id}|{d}|{name}")
@@ -385,6 +409,10 @@ class GraphView(tk.Canvas):
                 label = output_label(sig, pin) if pin else name
                 lx = sx - 2.2 * r
                 self.create_text(lx, sy, anchor="e", text=label, fill=TEXT, font=fpin, tags=tag)
+                alias = aliases.get((n.id, name))
+                if alias:                 # `.pin as alias`: its name in `it`, outside the node
+                    self.create_text(sx + 2.4 * r, sy - 1.6 * r, anchor="sw", text=alias,
+                                     fill=col, font=self.font(10, True), tags=ptag)
                 if can_remove(n, name, "out"):  # the circled − that removes this output
                     cx = lx - fpin.measure(label) - 10 * s
                     self.draw_circled(cx, sy, "-", ("removepin", f"m={n.id}|out|{name}"))

@@ -43,9 +43,9 @@ module untitled
 extern func host.Log(message: string)
 
 func Main() {
-  exec Entry{pos=(0, 0)}()
-  exec Call host.Log{pos=(200, 0)}(
-    .message <- "Hello, Wiret!"
+  exec ~{(0, 0)} Entry()
+  exec ~{(200, 0)} Call host.Log(
+    .message <- "Hello, Wiret!",
   )
 }
 """
@@ -142,6 +142,11 @@ class EditorApp:
         self._parse_job = None
         self._flash_job = None
         self.node_lines: dict = {}      # (graph, node) -> the 1-based line its node is written on
+        # metadata blocks `~{...}` are folded in the Source pane (View menu); clicking a `~`
+        # opens or closes its line's blocks, remembered by the line's text (True: open)
+        self.fold_meta = tk.BooleanVar(value=True)
+        self.fold_override: dict = {}
+        self._editing_line = None       # the line being typed on stays open
         self.run_thread = None
         self.vm: Optional[VM] = None
         self.out_queue: queue.Queue = queue.Queue()
@@ -184,6 +189,10 @@ class EditorApp:
         em.add_command(label="Undo graph edit", command=self.undo, accelerator="Cmd+Z")
         em.add_command(label="Redo graph edit", command=self.redo, accelerator="Cmd+Shift+Z")
         menubar.add_cascade(label="Edit", menu=em)
+        vm_ = tk.Menu(menubar, tearoff=0)
+        vm_.add_checkbutton(label="Fold metadata blocks ~{…}", variable=self.fold_meta,
+                            command=self.refold_all)
+        menubar.add_cascade(label="View", menu=vm_)
         gm = tk.Menu(menubar, tearoff=0)
         gm.add_command(label="New function…", command=lambda: self.new_graph("func"))
         gm.add_command(label="New macro…", command=lambda: self.new_graph("macro"))
@@ -275,6 +284,14 @@ class EditorApp:
         self.src.tag_configure("hl", background="#3a3f4b")
         self.src.tag_configure("chg_line")
         self.src.tag_configure("chg_col")
+        # a folded metadata block: its `{...}` hidden, its `~` a button that opens it
+        self.src.tag_configure("meta_fold", elide=True)
+        self.src.tag_configure("meta_tilde", foreground="#9aa4b2", background="#353a44")
+        self.src.tag_bind("meta_tilde", "<Button-1>", self.toggle_fold)
+        self.src.tag_bind("meta_tilde", "<Enter>", lambda _e: self.src.config(cursor="hand2"))
+        self.src.tag_bind("meta_tilde", "<Leave>", lambda _e: self.src.config(cursor="xterm"))
+        self.src.bind("<KeyRelease>", self.cursor_moved, add="+")
+        self.src.bind("<ButtonRelease-1>", self.cursor_moved, add="+")
         self.src.tag_raise("chg_line", "hl")
         self.src.tag_raise("chg_col", "chg_line")
         nb.add(src_frame, text="Source (.wiret)")
@@ -556,10 +573,12 @@ class EditorApp:
             self.parse_error = None
             self.node_lines = {(a[1], a[2]): p.toks[i].line
                                for i, a in p.anchors if a and a[0] == "node"}
+            self.fold()
             return True
         except ParseError as e:
             self.parse_error = e
             self.src.tag_add("err", f"{e.line}.0", f"{e.line}.end")
+            self.fold()                     # the error's line is shown whole
             self.status(f"Parse error at line {e.line}, column {e.col}: {e.msg} "
                         f"(the graph shows the last version that parsed)")
             return False
@@ -570,6 +589,7 @@ class EditorApp:
         self.src.edit_modified(False)
         if self._suppress_text_event:
             return
+        self._editing_line = int(self.src.index("insert").split(".")[0])
         self.clear_flash()
         if self._parse_job:
             self.root.after_cancel(self._parse_job)
@@ -615,6 +635,47 @@ class EditorApp:
         for i, line in enumerate(self.text.split("\n"), start=1):
             for start, end, tag in syntax.spans(line):
                 t.tag_add(tag, f"{i}.{start}", f"{i}.{end}")
+        self.fold()
+
+    def fold(self):
+        """Hide the `{...}` of each metadata block, `~{(x, y), ...}`, so the Source pane reads
+        as the program (section 2.3). The line the cursor is on stays open while it is edited,
+        and so does a block whose `~` was clicked."""
+        t = self.src
+        t.tag_remove("meta_fold", "1.0", "end")
+        t.tag_remove("meta_tilde", "1.0", "end")
+        err = self.parse_error.line if getattr(self, "parse_error", None) else None
+        for i, line in enumerate(self.text.split("\n"), start=1):
+            blocks = syntax.meta_blocks(line)
+            if not blocks:
+                continue
+            closed = not self.fold_override.get(line, not self.fold_meta.get()) \
+                and i != self._editing_line and i != err
+            for tilde, start, end in blocks:
+                t.tag_add("meta_tilde", f"{i}.{tilde}", f"{i}.{tilde + 1}")
+                if closed:
+                    t.tag_add("meta_fold", f"{i}.{start}", f"{i}.{end}")
+
+    def toggle_fold(self, event):
+        """A click on a metadata block's `~`: open it, or close it again."""
+        idx = self.src.index(f"@{event.x},{event.y}")
+        line = self.src.get(f"{idx} linestart", f"{idx} lineend")
+        closed = bool(self.src.tag_nextrange("meta_fold", f"{idx} linestart", f"{idx} lineend"))
+        self.fold_override[line] = closed          # open a closed one, close an open one
+        self._editing_line = None
+        self.fold()
+        return "break"
+
+    def refold_all(self):
+        self.fold_override.clear()
+        self.fold()
+
+    def cursor_moved(self, _e=None):
+        """Leaving the line being typed on folds its metadata blocks again."""
+        line = int(self.src.index("insert").split(".")[0])
+        if self._editing_line is not None and line != self._editing_line:
+            self._editing_line = None
+            self.fold()
 
     def mark_selected_source(self):
         """A bar at the edge of the Source pane beside every line of the selected node, from
@@ -798,6 +859,9 @@ class EditorApp:
 
     def used_outputs(self) -> set:
         return viewmodel.used_outputs(self.graph, self.info)
+
+    def pin_aliases(self) -> dict:
+        return viewmodel.pin_aliases(self.graph, self.idx) if self.graph else {}
 
     def positions(self) -> dict:
         return viewmodel.positions(self.graph, self.info, self.auto_pos)
@@ -1042,6 +1106,24 @@ class EditorApp:
             self.view.selected = ("node", new)
         self.commit(reason)
 
+    def set_alias(self, nid, pin):
+        """Name a captured output pin in `it`, `.pin as name` (section 2.3)."""
+        if not self.can_edit():
+            return
+        cur = canvasedit.captured_name(self.graph, self.idx, nid, pin)
+        new = simpledialog.askstring("Alias", f"Read '{pin}' as it.NAME; the name "
+                                     f"(empty for '{pin}'):",
+                                     initialvalue=cur if cur != pin else "", parent=self.root)
+        if new is None:
+            return
+        try:
+            reason = canvasedit.set_alias(self.graph, self.idx, nid, pin, new)
+        except canvasedit.Refused as e:
+            messagebox.showerror("Alias", str(e))
+            return
+        if reason:
+            self.commit(reason)
+
     def set_label(self, nid):
         if not self.can_edit():
             return
@@ -1126,6 +1208,19 @@ class EditorApp:
         if reason:
             self.commit(reason)
 
+
+    def add_text_note(self, x, y):
+        text = simpledialog.askstring("Note", "Note text:", parent=self.root)
+        reason = canvasedit.add_text_note(self.graph, x, y, text)
+        if reason:
+            self.commit(reason)
+
+    def edit_text_note(self, bid):
+        b = self.graph.box(bid)
+        text = simpledialog.askstring("Note", "Text:", initialvalue=b.text, parent=self.root)
+        reason = canvasedit.set_text_note(self.graph, bid, text)
+        if reason:
+            self.commit(reason)
 
     def resize_box(self, bid):
         b = self.graph.box(bid)
@@ -1230,6 +1325,8 @@ class EditorApp:
             self.fill_add_menu(menu, wx, wy)
             menu.add_separator()
             menu.add_command(label="Add box here…", command=lambda: self.add_box(wx, wy))
+            menu.add_command(label="Add text note here…",
+                             command=lambda: self.add_text_note(wx, wy))
             menu.add_command(label="Add graph note…", command=lambda: self.add_note(None))
             menu.add_command(label="Add local…", command=lambda: self.add_local("local"))
         elif h[0] == "node":
@@ -1254,12 +1351,20 @@ class EditorApp:
             if d == "out" and p and p.type in self.idx.structs:
                 menu.add_command(label=f"Break '{pin}' into fields",
                                  command=lambda: self.break_struct(nid, pin, p.type))
+            if d == "out" and canvasedit.captured_name(self.graph, self.idx, nid, pin):
+                menu.add_command(label="Alias…", command=lambda: self.set_alias(nid, pin))
             menu.add_command(label="Disconnect", command=lambda: self.disconnect(nid, d, pin))
             if canvasedit.removable_pin(self.graph.node(nid), pin, d):
                 menu.add_command(label=f"Remove pin '{pin}'",
                                  command=lambda: self.remove_pin(nid, pin))
             menu.add_separator()
             self.node_menu(menu, nid)
+        elif h[0] in ("box", "boxtitle") and self.graph.box(h[1]).kind == "Note":
+            bid = h[1]
+            menu.add_command(label="Edit text…", command=lambda: self.edit_text_note(bid))
+            menu.add_command(label="Colour…", command=lambda: self.set_color(bid))
+            menu.add_separator()
+            menu.add_command(label="Delete note", command=lambda: self.delete_box(bid))
         elif h[0] in ("box", "boxtitle"):
             bid = h[1]
             menu.add_command(label="Rename title…", command=lambda: self.rename_box(bid))
@@ -1382,7 +1487,7 @@ class EditorApp:
             menu.add_cascade(label=cat, menu=m)
 
         var = tk.Menu(menu, tearoff=0)
-        for l in sorted(g.locals, key=lambda l: l.name):
+        for l in sorted(g.all_locals(), key=lambda l: l.name):
             add(var, f"Get local {l.name}", "GetLocal", l.name)
             add(var, f"Set local {l.name}", "SetLocal", l.name)
         for s in sorted(g.states, key=lambda s: s.name):
@@ -1708,11 +1813,14 @@ class EditorApp:
         gdef = self.module.graph(g)
         values = fr.named_locals()
         if gdef:
-            for kind, items in (("parameter", gdef.params), ("local", gdef.locals)):
+            # a parameter's value passed in is `it.x`; its local `x` may have changed since
+            for kind, items, pre in (("parameter", gdef.params, "it."),
+                                     ("local", gdef.all_locals(), "")):
                 for p in items:
-                    if p.name in values:
+                    if pre + p.name in values:
                         self.vars_tree.insert("", "end", values=(
-                            p.name, f"{kind} {p.type}", format_value(p.type, values[p.name], self.idx)))
+                            pre + p.name, f"{kind} {p.type}",
+                            format_value(p.type, values[pre + p.name], self.idx)))
         lm = getattr(self, "loaded", None)
         if lm is not None:
             for v in sorted(self.idx.vars.values(), key=lambda v: v.name):

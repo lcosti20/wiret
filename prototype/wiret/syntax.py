@@ -55,6 +55,10 @@ def is_name(line: str, start: int, end: int) -> bool:
     before, after = line[:start], line[end:]
     word = line[start:end]
     rest = after.lstrip()
+    if word == "it" and after.startswith(".") and not before.endswith("."):
+        return False                        # `it.index`: the captured pins (section 2.3)
+    if word == "as" and "|" in before:
+        return False                        # `.each|.index as row|`
     if after.startswith((".", "(")) or (rest.startswith(":") and not rest.startswith("::")) \
             or rest.startswith("="):
         return True
@@ -69,11 +73,47 @@ def spans(line: str) -> list:
     """(start, end, tag) for each coloured token in one line."""
     out = []
     for m in _TOKEN_RE.finditer(line):
-        tag = tag_of(m.group(0))
+        tag = "kw" if m.group(0) == "as" else tag_of(m.group(0))
         if tag == "kw" and is_name(line, m.start(), m.end()):
             tag = None
         if tag:
             out.append((m.start(), m.end(), tag))
+    return out
+
+
+def meta_blocks(line: str) -> list:
+    """(tilde, start, end) for each metadata block `~{...}` on a line (section 2.3): the
+    column of its `~`, and its `{...}` from `start` up to `end` (exclusive). The desktop
+    editor folds them. Braces in strings, and anything after `//`, do not count."""
+    out, j, n = [], 0, len(line)
+    while j < n:
+        c = line[j]
+        if c == "/" and line[j + 1:j + 2] == "/":
+            break
+        if c == '"':
+            j += 1
+            while j < n and line[j] != '"':
+                j += 2 if line[j] == "\\" else 1
+        elif c == "~" and line[j + 1:j + 2] == "{":
+            k, depth = j + 1, 0
+            while k < n:
+                d = line[k]
+                if d == '"':
+                    k += 1
+                    while k < n and line[k] != '"':
+                        k += 2 if line[k] == "\\" else 1
+                elif d == "{":
+                    depth += 1
+                elif d == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                k += 1
+            if k >= n:
+                break
+            out.append((j, j + 1, k + 1))
+            j = k
+        j += 1
     return out
 
 
